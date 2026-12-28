@@ -5,7 +5,16 @@ import { InstallHelp } from './components/InstallHelp';
 import { ListSwitcher } from './components/ListSwitcher';
 import { Queue } from './components/Queue';
 import { TemplateEditor } from './components/TemplateEditor';
+import type { AddTarget } from './components/AllContacts';
 import type { ImportDestination } from './components/ImportSheet';
+import {
+  addDirectoryContactsToList,
+  contactsNotAlreadyOnList,
+  formatDirectoryImportSummary,
+  removeDirectoryContact,
+  updateDirectoryContact,
+  upsertAppDirectory,
+} from './lib/directory';
 import {
   appendToList,
   createList,
@@ -17,7 +26,7 @@ import {
   uniqueListName,
 } from './lib/lists';
 import { loadData, saveData } from './lib/storage';
-import { activeList, type AppData, type Contact, type ThemePreference } from './lib/types';
+import { activeList, newContact, type AppData, type Contact, type ThemePreference } from './lib/types';
 
 type Tab = 'queue' | 'people' | 'template' | 'install';
 
@@ -88,7 +97,7 @@ export default function App() {
   }
 
   function setContacts(next: Contact[]) {
-    setData((current) => setActiveContacts(current, next));
+    setData((current) => upsertAppDirectory(setActiveContacts(current, next), next).data);
   }
 
   function markMessaged(id: string, messaged: boolean) {
@@ -108,14 +117,65 @@ export default function App() {
   }
 
   function handleImport(imported: Contact[], destination: ImportDestination): string {
-    const count = `${imported.length} ${imported.length === 1 ? 'person' : 'people'}`;
-    if (destination.kind === 'new') {
-      const label = uniqueListName(data, destination.name);
-      setData((current) => createList(current, uniqueListName(current, destination.name), imported));
-      return `Imported ${count} into new list “${label}”.`;
+    const { data: withDirectory, stats } = upsertAppDirectory(data, imported);
+    const summary = formatDirectoryImportSummary(stats);
+
+    if (destination.kind === 'directory') {
+      setData(withDirectory);
+      return summary;
     }
-    setData((current) => appendToList(current, activeList(current).id, imported));
-    return `Added ${count} to “${list.name}”.`;
+
+    if (destination.kind === 'new') {
+      const label = uniqueListName(withDirectory, destination.name);
+      const blankList = { id: '', name: '', contacts: [] as Contact[], createdAt: 0 };
+      const { toAdd } = contactsNotAlreadyOnList(blankList, imported);
+      setData(createList(withDirectory, label, toAdd));
+      const count = `${toAdd.length} ${toAdd.length === 1 ? 'person' : 'people'}`;
+      return `Imported ${count} into new list “${label}”. ${summary}`;
+    }
+
+    const target = activeList(withDirectory);
+    const { toAdd, skipped } = contactsNotAlreadyOnList(target, imported);
+    setData(appendToList(withDirectory, target.id, toAdd));
+    const count = `${toAdd.length} ${toAdd.length === 1 ? 'person' : 'people'}`;
+    const skippedBit =
+      skipped > 0
+        ? ` Skipped ${skipped} already on “${target.name}”.`
+        : '';
+    return `Added ${count} to “${target.name}”.${skippedBit} ${summary}`;
+  }
+
+  function handleDirectoryAdd(person: Pick<Contact, 'name' | 'phone' | 'notes'>) {
+    setData((current) => upsertAppDirectory(current, [person]).data);
+  }
+
+  function handleDirectoryEdit(id: string, person: Pick<Contact, 'name' | 'phone' | 'notes'>) {
+    setData((current) => updateDirectoryContact(current, id, person));
+  }
+
+  function handleDirectoryDelete(id: string) {
+    setData((current) => removeDirectoryContact(current, id));
+  }
+
+  function handleAddDirectoryToList(contactIds: string[], target: AddTarget): string {
+    if (target.kind === 'new') {
+      const selected = data.directory.filter((contact) => contactIds.includes(contact.id));
+      const copies = selected.map((contact) =>
+        newContact({ name: contact.name, phone: contact.phone, notes: contact.notes }),
+      );
+      const label = uniqueListName(data, target.name);
+      setData((current) => createList(current, uniqueListName(current, target.name), copies));
+      return `Added ${copies.length} ${copies.length === 1 ? 'person' : 'people'} to new list “${label}”.`;
+    }
+
+    const result = addDirectoryContactsToList(data, target.listId, contactIds);
+    setData(result.data);
+    const listName = data.lists.find((item) => item.id === target.listId)?.name ?? 'that list';
+    const addedBit = `${result.added} ${result.added === 1 ? 'person' : 'people'} added to “${listName}”`;
+    if (result.skipped > 0) {
+      return `${addedBit}. Skipped ${result.skipped} already on that list.`;
+    }
+    return `${addedBit}.`;
   }
 
   const switcher = (
@@ -152,12 +212,18 @@ export default function App() {
         ) : null}
         {tab === 'people' ? (
           <Contacts
-            key={list.id}
             contacts={contacts}
+            directory={data.directory}
+            lists={data.lists}
+            activeListId={list.id}
             currentListName={list.name}
             listSwitcher={switcher}
             onChange={setContacts}
             onImport={handleImport}
+            onDirectoryAdd={handleDirectoryAdd}
+            onDirectoryEdit={handleDirectoryEdit}
+            onDirectoryDelete={handleDirectoryDelete}
+            onAddDirectoryToList={handleAddDirectoryToList}
           />
         ) : null}
         {tab === 'template' ? (

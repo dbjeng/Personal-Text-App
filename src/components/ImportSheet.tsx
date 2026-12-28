@@ -10,7 +10,10 @@ import { IconClose } from './Icons';
 
 export type ImportDestination =
   | { kind: 'new'; name: string }
-  | { kind: 'current' };
+  | { kind: 'current' }
+  | { kind: 'directory' };
+
+export type ImportDestinationKind = ImportDestination['kind'];
 
 type Props = {
   fileName: string;
@@ -18,6 +21,7 @@ type Props = {
   initialMapping: ColumnMapping;
   defaultListName: string;
   currentListName: string;
+  defaultDestination?: ImportDestinationKind;
   onCancel: () => void;
   onImport: (result: ImportResult, destination: ImportDestination) => void;
 };
@@ -38,11 +42,12 @@ export function ImportSheet({
   initialMapping,
   defaultListName,
   currentListName,
+  defaultDestination = 'new',
   onCancel,
   onImport,
 }: Props) {
   const [mapping, setMapping] = useState<ColumnMapping>(initialMapping);
-  const [destination, setDestination] = useState<'new' | 'current'>('new');
+  const [destination, setDestination] = useState<ImportDestinationKind>(defaultDestination);
   const [listName, setListName] = useState(defaultListName);
 
   const result = useMemo(() => applyMapping(table, mapping), [table, mapping]);
@@ -56,7 +61,7 @@ export function ImportSheet({
   const canImport =
     validCount > 0 &&
     mapping.phoneColumn !== null &&
-    (destination === 'current' || listName.trim() !== '');
+    (destination !== 'new' || listName.trim() !== '');
 
   function columnOptions(includeNone: boolean, noneLabel = 'None') {
     return (
@@ -73,7 +78,8 @@ export function ImportSheet({
 
   return (
     <div className="sheet" role="dialog" aria-modal="true" aria-labelledby="import-title">
-      <div className="sheet-card sheet-scroll import-sheet">
+      <div className="sheet-card import-sheet">
+        <div className="sheet-scroll-body">
         <header className="sheet-header">
           <h2 id="import-title">Import preview</h2>
           <button type="button" className="icon-button" onClick={onCancel} aria-label="Close">
@@ -98,6 +104,50 @@ export function ImportSheet({
               : ''}
           </span>
         </div>
+
+        <fieldset className="map-group">
+          <legend>Where should they go?</legend>
+          <label className={destination === 'new' ? 'choice is-active' : 'choice'}>
+            <input
+              type="radio"
+              name="import-destination"
+              checked={destination === 'new'}
+              onChange={() => setDestination('new')}
+            />
+            <span>Create a new preset list</span>
+          </label>
+          {destination === 'new' ? (
+            <label className="field">
+              <span className="visually-hidden">New list name</span>
+              <input
+                className="input"
+                value={listName}
+                onChange={(event) => setListName(event.target.value)}
+              />
+            </label>
+          ) : null}
+          <label className={destination === 'current' ? 'choice is-active' : 'choice'}>
+            <input
+              type="radio"
+              name="import-destination"
+              checked={destination === 'current'}
+              onChange={() => setDestination('current')}
+            />
+            <span>Add to the current list ({currentListName})</span>
+          </label>
+          <label className={destination === 'directory' ? 'choice is-active' : 'choice'}>
+            <input
+              type="radio"
+              name="import-destination"
+              checked={destination === 'directory'}
+              onChange={() => setDestination('directory')}
+            />
+            <span>All Contacts only</span>
+          </label>
+          <p className="field-hint">
+            Everyone imported is saved to All Contacts. Re-importing updates existing people by phone number and does not create duplicates.
+          </p>
+        </fieldset>
 
         <fieldset className="map-group">
           <legend>Name</legend>
@@ -229,37 +279,7 @@ export function ImportSheet({
           ) : null}
         </div>
 
-        <fieldset className="map-group">
-          <legend>Where should they go?</legend>
-          <label className={destination === 'new' ? 'choice is-active' : 'choice'}>
-            <input
-              type="radio"
-              name="import-destination"
-              checked={destination === 'new'}
-              onChange={() => setDestination('new')}
-            />
-            <span>Create a new preset list</span>
-          </label>
-          {destination === 'new' ? (
-            <label className="field">
-              <span className="visually-hidden">New list name</span>
-              <input
-                className="input"
-                value={listName}
-                onChange={(event) => setListName(event.target.value)}
-              />
-            </label>
-          ) : null}
-          <label className={destination === 'current' ? 'choice is-active' : 'choice'}>
-            <input
-              type="radio"
-              name="import-destination"
-              checked={destination === 'current'}
-              onChange={() => setDestination('current')}
-            />
-            <span>Add to the current list ({currentListName})</span>
-          </label>
-        </fieldset>
+        </div>
 
         <div className="sheet-actions">
           <button type="button" className="button button-secondary" onClick={onCancel}>
@@ -274,7 +294,9 @@ export function ImportSheet({
                 result,
                 destination === 'new'
                   ? { kind: 'new', name: listName.trim() }
-                  : { kind: 'current' },
+                  : destination === 'directory'
+                    ? { kind: 'directory' }
+                    : { kind: 'current' },
               )
             }
           >
@@ -293,6 +315,7 @@ type VcardProps = {
   skippedNoPhone: number;
   defaultListName: string;
   currentListName: string;
+  defaultDestination?: ImportDestinationKind;
   onCancel: () => void;
   onImport: (destination: ImportDestination) => void;
 };
@@ -304,18 +327,20 @@ export function VcardImportSheet({
   skippedNoPhone,
   defaultListName,
   currentListName,
+  defaultDestination = 'new',
   onCancel,
   onImport,
 }: VcardProps) {
-  const [destination, setDestination] = useState<'new' | 'current'>('new');
+  const [destination, setDestination] = useState<ImportDestinationKind>(defaultDestination);
   const [listName, setListName] = useState(defaultListName);
   const preview = contacts.slice(0, 3);
   const validCount = contacts.length;
-  const canImport = validCount > 0 && (destination === 'current' || listName.trim() !== '');
+  const canImport = validCount > 0 && (destination !== 'new' || listName.trim() !== '');
 
   return (
     <div className="sheet" role="dialog" aria-modal="true" aria-labelledby="vcf-import-title">
-      <div className="sheet-card sheet-scroll import-sheet vcf-import-sheet">
+      <div className="sheet-card import-sheet vcf-import-sheet">
+        <div className="sheet-scroll-body">
         <header className="sheet-header">
           <h2 id="vcf-import-title">Import preview</h2>
           <button type="button" className="icon-button" onClick={onCancel} aria-label="Close">
@@ -337,26 +362,6 @@ export function VcardImportSheet({
           </span>
         </div>
 
-        <div className="preview-card">
-          <div className="preview-label">Preview</div>
-          {preview.length === 0 ? (
-            <p className="empty-copy">No contacts with a phone number were found.</p>
-          ) : (
-            <ul className="import-preview">
-              {preview.map((contact, index) => (
-                <li key={index} className="import-preview-row">
-                  <span className="person-name">{contact.name || 'No name'}</span>
-                  <span className="person-meta">{formatPhoneDisplay(contact.phone)}</span>
-                  {contact.notes ? <span className="person-notes">{contact.notes}</span> : null}
-                </li>
-              ))}
-            </ul>
-          )}
-          {validCount > preview.length ? (
-            <p className="field-hint">and {validCount - preview.length} more</p>
-          ) : null}
-        </div>
-
         <fieldset className="map-group">
           <legend>Where should they go?</legend>
           <label className={destination === 'new' ? 'choice is-active' : 'choice'}>
@@ -387,7 +392,41 @@ export function VcardImportSheet({
             />
             <span>Add to the current list ({currentListName})</span>
           </label>
+          <label className={destination === 'directory' ? 'choice is-active' : 'choice'}>
+            <input
+              type="radio"
+              name="vcf-import-destination"
+              checked={destination === 'directory'}
+              onChange={() => setDestination('directory')}
+            />
+            <span>All Contacts only</span>
+          </label>
+          <p className="field-hint">
+            Everyone imported is saved to All Contacts. Re-importing an updated iPhone export adds new people and updates existing ones without creating duplicates.
+          </p>
         </fieldset>
+
+        <div className="preview-card">
+          <div className="preview-label">Preview</div>
+          {preview.length === 0 ? (
+            <p className="empty-copy">No contacts with a phone number were found.</p>
+          ) : (
+            <ul className="import-preview">
+              {preview.map((contact, index) => (
+                <li key={index} className="import-preview-row">
+                  <span className="person-name">{contact.name || 'No name'}</span>
+                  <span className="person-meta">{formatPhoneDisplay(contact.phone)}</span>
+                  {contact.notes ? <span className="person-notes">{contact.notes}</span> : null}
+                </li>
+              ))}
+            </ul>
+          )}
+          {validCount > preview.length ? (
+            <p className="field-hint">and {validCount - preview.length} more</p>
+          ) : null}
+        </div>
+
+        </div>
 
         <div className="sheet-actions">
           <button type="button" className="button button-secondary" onClick={onCancel}>
@@ -401,7 +440,9 @@ export function VcardImportSheet({
               onImport(
                 destination === 'new'
                   ? { kind: 'new', name: listName.trim() }
-                  : { kind: 'current' },
+                  : destination === 'directory'
+                    ? { kind: 'directory' }
+                    : { kind: 'current' },
               )
             }
           >

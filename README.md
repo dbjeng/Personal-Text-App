@@ -2,7 +2,7 @@
 
 A phone-installable Progressive Web App for sending personalized text messages **one person at a time**.
 
-You write a message template with a placeholder such as `<name>` or `{{name}}`, keep one or more lists of people, and tap **Text** next to each person. That opens the phone’s native Messages app with their number and the filled-in message already there. You review it and tap Send yourself.
+You write a message template with a placeholder such as `<name>` or `{{name}}`, keep one or more lists of people, and tap **Text** next to each person. That opens the phone’s native Messages app with their number and the filled-in message already there. You review it and tap Send yourself. Every person you add or import is also saved in a persistent **All Contacts** directory, so you can re-import an updated iPhone `.vcf` without creating duplicates and add people from that directory onto any preset list.
 
 This README is written so another AI assistant or a new developer can pick up the project with no prior context.
 
@@ -98,23 +98,25 @@ Personal-Text-App/
 │   ├── index.css                  # Slate Blue tokens + layout
 │   ├── components/
 │   │   ├── Queue.tsx              # Text tab: queue, sms: link, skip, mark sent
-│   │   ├── Contacts.tsx           # People tab: CRUD, search, CSV/.vcf import, export
+│   │   ├── Contacts.tsx           # People tab: This List vs All Contacts, CRUD, import, export
+│   │   ├── AllContacts.tsx        # All Contacts directory: search, select, add to list
 │   │   ├── ImportSheet.tsx        # CSV column-mapping sheet + vCard preview sheet
 │   │   ├── ListSwitcher.tsx       # Create / rename / delete / switch preset lists
 │   │   ├── TemplateEditor.tsx     # Template + placeholder word + live preview
 │   │   ├── InstallHelp.tsx        # Install steps, sending explanation, theme switcher
 │   │   └── Icons.tsx              # Inline SVG tab and button icons
 │   └── lib/
-│       ├── types.ts               # AppData, Contact, PresetList, storage keys, defaults
-│       ├── storage.ts             # load/save, v2 parse, v1→v2 migration
+│       ├── types.ts               # AppData, Contact, PresetList, directory, storage keys, defaults
+│       ├── storage.ts             # load/save, v2 parse, v1→v2 migration, directory backfill
 │       ├── lists.ts               # List CRUD and per-list contact updates
+│       ├── directory.ts           # All Contacts upsert, backfill, add-to-list
 │       ├── template.ts            # Placeholder replacement
 │       ├── sms.ts                 # Phone normalize/display + sms: URI builder
 │       ├── csv.ts                 # CSV parse, column detect, mapping, export
 │       ├── vcard.ts               # vCard 2.1 / 3.0 / 4.0 parser
 │       ├── platform.ts            # isIOS / isAndroid / isStandalone
 │       └── format.ts              # Initials and avatar color
-└── tests/checks.ts                # Assertion suite (lists, migration, CSV, SMS, vCard)
+└── tests/checks.ts                # Assertion suite (lists, migration, CSV, SMS, vCard, directory)
 ```
 
 There is **no** checked-in `manifest.webmanifest` or `sw.js`. `vite-plugin-pwa` emits `dist/manifest.webmanifest`, `dist/sw.js`, `dist/registerSW.js`, and the Workbox runtime during `npm run build`. `registerSW.js` registers `/Personal-Text-App/sw.js` with scope `/Personal-Text-App/`.
@@ -130,7 +132,7 @@ There is **no** checked-in `manifest.webmanifest` or `sw.js`. `vite-plugin-pwa` 
 | Tab label | Internal id | Component | Role |
 | --- | --- | --- | --- |
 | **Text** | `queue` | `Queue` | Current person, preview, Text / Skip / Mark as sent |
-| **People** | `people` | `Contacts` | Add/edit/delete, search, import, export |
+| **People** | `people` | `Contacts` | This List vs All Contacts, add/edit/delete, search, import, export |
 | **Template** | `template` | `TemplateEditor` | Shared message and placeholder word |
 | **Install** | `install` | `InstallHelp` | Home-screen instructions + Light / Dark / System |
 
@@ -178,12 +180,15 @@ Defined in `src/lib/types.ts`. Persisted by `src/lib/storage.ts`.
   placeholder: string;        // default "name"
   lists: PresetList[];
   activeListId: string;
+  directory: Contact[];       // master all-time All Contacts collection
   theme: 'system' | 'light' | 'dark';  // new installs default to 'dark'
   seenSmsTip: boolean;
 }
 ```
 
-**Defaults** (`emptyData()`): one list named `"My list"` (`DEFAULT_LIST_NAME`), template:
+`directory` holds every contact ever added or imported. Entries reuse the `Contact` shape; `messaged` / `messagedAt` on directory rows are unused (sent progress lives on each preset list). People are identified by phone using `phoneKey()` in `src/lib/directory.ts`: `normalizePhone()` from `src/lib/sms.ts`, then digit comparison so `+1 415 555 0142` and `(415) 555-0142` are the same person.
+
+**Defaults** (`emptyData()`): one list named `"My list"` (`DEFAULT_LIST_NAME`), empty `directory`, template:
 
 ```
 Hi <name>,
@@ -195,8 +200,8 @@ placeholder `"name"`, theme `"dark"`, `seenSmsTip: false`.
 
 **Load order** (`resolveStoredData` / `loadData`):
 
-1. If `text-personal:v2` parses as an object with a `lists` array → use it (`parseV2`). Invalid `activeListId` falls back to the first list. Empty `lists` becomes a fresh `"My list"`.
-2. Else if `text-personal:v1` parses → `migrateV1`: wrap `contacts` in one list named `"My list"`, copy `template`, `placeholder`, `theme`, `seenSmsTip`. Persist the v2 copy. **Do not delete** the v1 key.
+1. If `text-personal:v2` parses as an object with a `lists` array → use it (`parseV2`). Invalid `activeListId` falls back to the first list. Empty `lists` becomes a fresh `"My list"`. If `directory` is missing (older v2 payloads), it is backfilled from every contact on every preset list, deduplicated by `phoneKey`. If `directory` is already stored, it is kept and any current list contacts missing from it are upserted in, so All Contacts stays a superset of the lists.
+2. Else if `text-personal:v1` parses → `migrateV1`: wrap `contacts` in one list named `"My list"`, copy `template`, `placeholder`, `theme`, `seenSmsTip`, and backfill `directory` from those contacts. Persist the v2 copy. **Do not delete** the v1 key.
 3. Else start from `emptyData()`.
 
 Corrupt JSON is treated as missing. If `localStorage` throws (quota, private mode), the app keeps running in memory.
@@ -257,8 +262,26 @@ The first-run SMS tip is dismissed by setting `seenSmsTip: true`.
 - **Delete** — empty lists delete immediately; lists with people ask for confirmation. Deleting the last list creates a fresh empty `"My list"`. Deleting the active list activates a neighbour.
 - **Switch** — only `activeListId` changes. Each list keeps its own contacts and sent/unsent progress.
 - The **template and placeholder are shared** across lists.
-- Import can create a new list (default name = filename without extension, uniquified with `uniqueListName` → `"Name (2)"`, …) or append to the current list.
+- Import can create a new list (default name = filename without extension, uniquified with `uniqueListName` → `"Name (2)"`, …), add to the current list, or save to **All Contacts only**.
 - Duplicate list names are allowed; ids distinguish them.
+- Adding, editing, or importing a person upserts them into `directory` by phone. Removing someone from a list, or deleting a whole list, does **not** remove them from All Contacts.
+
+### All Contacts directory
+
+People tab has a segmented control: **This List** vs **All Contacts** (with counts). The bottom tab bar stays four tabs.
+
+**This List** is the existing per-list editor (add, edit, delete, sent marks, search, import, export).
+
+**All Contacts** (`src/components/AllContacts.tsx`):
+
+- Search by name, phone, or notes.
+- **Import CSV / .vcf** defaults the preview destination to All Contacts only. The preview sheet still offers “create a new preset list”, “add to the current list”, and “All Contacts only”.
+- Re-import (for example an updated iPhone `All Contacts.vcf`) upserts by phone: new people are added, existing people get non-empty name/phone/notes updates, and duplicates are not created. The banner reports how many were new vs already saved / updated.
+- Checkboxes plus a sticky **Add to list** / **Clear** bar, or a per-row **Add to list** button. Targets: the active list, another existing list, or a new list. People already on the target list are skipped.
+- Add / edit / delete (confirm) a directory person. Editing updates matching people on preset lists. Deleting from All Contacts also removes that phone from every list, so the next load does not put them back.
+- Export writes `All Contacts.csv` (`name,phone,notes`).
+
+The PWA cannot read the phone address book directly. After you add people on the iPhone, export Contacts again and import the new `.vcf`. Re-import is safe: All Contacts keeps one row per phone number.
 
 ### Imports (Airtable CSV & iPhone `.vcf`)
 
@@ -273,11 +296,13 @@ People tab → **Import CSV / .vcf**. File input accepts `.csv,.vcf,.vcard,text/
    - Phone: header score — mobile/cell/cellphone/sms/text = 5, phone/telephone/tel/whatsapp = 4, number/phone number/contact number = 3. Headers about type/carrier/opt/consent/verified/status/country code score 0. Tie-break by how phone-like the values are (`looksLikePhone`: 7–15 digits, no letters except a trailing extension, not an ISO date). If the header match is weak (`bestRatio < 0.3`) or missing, sniff columns whose values are ≥ 60% phone-like.
    - Name: prefer a full-name header (`name`, `full name`, `contact name`, …) when that column has values **or** there is no first-name column. Otherwise use First + Last (`first name` / `firstname` / `given name` / … and `last name` / `surname` / …). If no header match, sniff the first non-phone column whose values look like names.
    - Notes: `note(s)`, `comment(s)`, `memo`, `remark(s)`.
-5. **Import Preview sheet** lets the user override name mode (one column vs first + last), phone column, optional notes column, and destination (new list vs current list). Preview shows the first three mapped people.
+5. **Import Preview sheet** lets the user override name mode (one column vs first + last), phone column, optional notes column, and destination (new list vs current list vs All Contacts only). Preview shows the first three mapped people.
 6. **Rows without a phone are skipped.** Extra columns (Airtable Record ID, Email, Status, City, Tags, …) are ignored; the sheet reports how many columns were ignored.
 7. Phones are stored **as written** in the file; normalization happens later when building the `sms:` link.
 
-Export writes `name,phone,notes` CSV named after the current list.
+Export writes `name,phone,notes` CSV named after the current list, or `All Contacts.csv` from the All Contacts view.
+
+Imported people are upserted into `directory` even when the destination is a preset list. Adding to a list skips phones already on that list.
 
 #### iPhone `.vcf` (`src/lib/vcard.ts` + `VcardImportSheet`)
 
@@ -295,7 +320,7 @@ Parser supports vCard **2.1, 3.0, and 4.0**:
 - **Phone-type priority** (`scorePhone`): `iphone` 50, `cell`/`mobile` 40, unlabeled 10, `home`/`work` 5, `fax` 0. `pref` adds 5. Non-fax numbers are preferred; a fax-only contact is still imported. Numbers need at least 3 digits.
 - Contacts with no usable phone are skipped and counted in the preview.
 
-The vCard preview sheet has no column mapping (vCards are already structured). Destination is the same: new list or current list.
+The vCard preview sheet has no column mapping (vCards are already structured). Destination is the same: new list, current list, or All Contacts only. Re-importing an updated iPhone export is the supported way to pick up contacts added on the phone later.
 
 ### Theming (Slate Blue)
 
@@ -406,7 +431,7 @@ To redeploy without a new commit: **Actions → Deploy to GitHub Pages → Run w
 
 Guardrails for the next assistant or contributor:
 
-1. **`localStorage` compatibility.** Current key is `text-personal:v2`. Legacy `text-personal:v1` must still migrate, and the v1 key should stay as a backup unless the user asks to remove it. If you change the schema, bump the version, add a migration, keep reading older keys, and extend `tests/checks.ts`. Do not silently drop lists, sent flags, template, or theme.
+1. **`localStorage` compatibility.** Current key is `text-personal:v2`. Legacy `text-personal:v1` must still migrate, and the v1 key should stay as a backup unless the user asks to remove it. Older v2 payloads without `directory` must backfill All Contacts from the preset lists. If you change the schema, bump the version, add a migration, keep reading older keys, and extend `tests/checks.ts`. Do not silently drop lists, sent flags, template, theme, or directory people.
 
 2. **Keep `/Personal-Text-App/` aligned.** Vite `base`, manifest `start_url` / `scope` / icons, Workbox `navigateFallback`, and HTML `%BASE_URL%` icon links must agree. After path changes, inspect `dist/index.html` and `dist/manifest.webmanifest`.
 
@@ -427,7 +452,7 @@ Guardrails for the next assistant or contributor:
    npm run build
    ```
 
-   `npm run build` typechecks (`tsc -b`) and produces the Pages artifact. Also run `npm run lint` when touching TS/TSX. There is no automated UI test suite; click through Text / People / Template / Install, list switching, CSV and `.vcf` import preview, and theme switching when those areas change.
+   `npm run build` typechecks (`tsc -b`) and produces the Pages artifact. Also run `npm run lint` when touching TS/TSX. There is no automated UI test suite; click through Text / People / Template / Install, list switching, This List vs All Contacts, CSV and `.vcf` import preview, and theme switching when those areas change.
 
 9. **Do not commit** `node_modules/`, `dist/`, or secrets. The app has no API keys.
 
@@ -437,9 +462,9 @@ Guardrails for the next assistant or contributor:
 
 ## Tests
 
-`tests/checks.ts` is a single script of named assertions (lists, v1→v2 migration, Airtable-style CSV, SMS URIs, vCard). `npm test` currently reports `107 passed, 0 failed` and exits non-zero on failure.
+`tests/checks.ts` is a single script of named assertions (lists, v1→v2 migration, Airtable-style CSV, SMS URIs, vCard, All Contacts directory). `npm test` currently reports `137 passed, 0 failed` and exits non-zero on failure.
 
-Coverage includes: per-list progress, last-list delete, migration preference of v2 over v1, corrupt storage fallback, Airtable extra-column ignore and blank-phone skip, mobile-over-home phone headers, semicolon CSV, iOS vs Android `sms:` strings, Apple vCard mobile/iPhone preference, folded lines, quoted-printable, and vCard 4 `tel:` URIs.
+Coverage includes: per-list progress, last-list delete, migration preference of v2 over v1, corrupt storage fallback, Airtable extra-column ignore and blank-phone skip, mobile-over-home phone headers, semicolon CSV, iOS vs Android `sms:` strings, Apple vCard mobile/iPhone preference, folded lines, quoted-printable, vCard 4 `tel:` URIs, v2 directory backfill, vCard/CSV re-import dedupe, All Contacts persistence after list removal, and adding directory people onto a list without duplicating members.
 
 ---
 

@@ -5,10 +5,19 @@ import {
   pendingCount,
   renameList,
   setActiveContacts,
+  setListContacts,
   switchList,
 } from '../src/lib/lists';
 import { migrateV1, parseV2, resolveStoredData } from '../src/lib/storage';
 import { emptyData, newContact, type AppData } from '../src/lib/types';
+import {
+  addDirectoryContactsToList,
+  backfillDirectory,
+  contactsNotAlreadyOnList,
+  phoneKey,
+  upsertAppDirectory,
+  upsertDirectory,
+} from '../src/lib/directory';
 import {
   applyMapping,
   detectMapping,
@@ -363,6 +372,175 @@ function eq(name: string, actual: unknown, expected: unknown) {
   // PREF beats unlabeled
   const pref = parseVCards('BEGIN:VCARD\nFN:Pref\nTEL;type=HOME:1115550100\nTEL;type=WORK;type=pref:2225550100\nEND:VCARD\n');
   eq('pref preferred', pref.contacts[0].phone, '2225550100');
+}
+
+// ---------- All Contacts directory ----------
+{
+  eq('phone key strips punctuation', phoneKey('+1 (415) 555-0142'), '4155550142');
+  eq('phone key matches national US form', phoneKey('(415) 555-0142'), phoneKey('+1 415 555 0142'));
+  eq('phone key keeps other country digits', phoneKey('+44 20 7946 0958'), '442079460958');
+
+  const v2WithoutDirectory = JSON.stringify({
+    version: 2,
+    template: 'Hi <name>',
+    placeholder: 'name',
+    theme: 'dark',
+    seenSmsTip: false,
+    activeListId: 'list-a',
+    lists: [
+      {
+        id: 'list-a',
+        name: 'My list',
+        createdAt: 1,
+        contacts: [
+          { id: 'a1', name: 'Maya Chen', phone: '+1 415 555 0142', notes: 'Fundraiser', messaged: true, messagedAt: 9 },
+          { id: 'a2', name: 'Jordan Alvarez', phone: '312-555-0198', notes: '', messaged: false, messagedAt: null },
+        ],
+      },
+      {
+        id: 'list-b',
+        name: 'Volunteers',
+        createdAt: 2,
+        contacts: [
+          { id: 'b1', name: 'Maya C.', phone: '(415) 555-0142', notes: '', messaged: false, messagedAt: null },
+          { id: 'b2', name: 'Priya Shah', phone: '206.555.0107', notes: 'Snacks', messaged: false, messagedAt: null },
+        ],
+      },
+    ],
+  });
+
+  const migrated = parseV2(v2WithoutDirectory)!;
+  eq('v2 without directory still loads lists', migrated.lists.length, 2);
+  eq('backfill dedupes across lists by phone', migrated.directory.map((c) => c.name).sort(), [
+    'Jordan Alvarez',
+    'Maya C.',
+    'Priya Shah',
+  ]);
+  eq('backfill keeps first non-empty notes', migrated.directory.find((c) => phoneKey(c.phone) === '4155550142')?.notes, 'Fundraiser');
+  eq('backfill directory size', migrated.directory.length, 3);
+  check('sent flags stay on the list, not required in directory', migrated.lists[0].contacts[0].messaged === true);
+
+  const v1 = JSON.stringify({
+    template: 'Hello <name>!',
+    placeholder: 'name',
+    theme: 'dark',
+    seenSmsTip: true,
+    contacts: [
+      { id: 'a', name: 'Maya Chen', phone: '+1 415 555 0142', notes: 'Fundraiser', messaged: true, messagedAt: 123 },
+      { id: 'b', name: 'Jordan Alvarez', phone: '312-555-0198', notes: '', messaged: false, messagedAt: null },
+    ],
+  });
+  const fromV1 = migrateV1(v1)!;
+  eq('v1 migration backfills directory', fromV1.directory.map((c) => c.name), ['Maya Chen', 'Jordan Alvarez']);
+
+  const { parseVCards } = await import('../src/lib/vcard');
+  const firstVcf = parseVCards([
+    'BEGIN:VCARD',
+    'FN:Maya Chen',
+    'TEL;type=CELL:+1 (415) 555-0142',
+    'NOTE:Prefers texts',
+    'END:VCARD',
+    'BEGIN:VCARD',
+    'FN:Jordan Alvarez',
+    'TEL;type=CELL:312-555-0198',
+    'END:VCARD',
+  ].join('\n'));
+  let directory = upsertDirectory([], firstVcf.contacts).directory;
+  eq('first vcf import adds everyone', directory.length, 2);
+
+  const secondVcf = parseVCards([
+    'BEGIN:VCARD',
+    'FN:Maya Chen',
+    'TEL;type=CELL:4155550142',
+    'NOTE:Prefers texts after 6',
+    'END:VCARD',
+    'BEGIN:VCARD',
+    'FN:Jordan Alvarez',
+    'TEL;type=CELL:+1 312 555 0198',
+    'END:VCARD',
+    'BEGIN:VCARD',
+    'FN:Priya Shah',
+    'TEL;type=CELL:206-555-0107',
+    'NOTE:Snacks',
+    'END:VCARD',
+  ].join('\n'));
+  const reimport = upsertDirectory(directory, secondVcf.contacts);
+  eq('vcf reimport does not duplicate', reimport.directory.length, 3);
+  eq('vcf reimport adds only new people', reimport.stats.added, 1);
+  eq('vcf reimport updates changed notes', reimport.directory.find((c) => phoneKey(c.phone) === '4155550142')?.notes, 'Prefers texts after 6');
+  check('vcf reimport reports already saved', reimport.stats.alreadySaved + reimport.stats.updated === 2);
+
+  const csvFirst = upsertDirectory([], [
+    { name: 'Lee Park', phone: '503-555-0100', notes: '' },
+    { name: 'Sam Okonkwo', phone: '415-555-0111', notes: 'Board' },
+  ]);
+  const csvAgain = upsertDirectory(csvFirst.directory, [
+    { name: 'Lee Park', phone: '+1 503 555 0100', notes: 'Host' },
+    { name: 'Sam Okonkwo', phone: '4155550111', notes: '' },
+    { name: 'Kim Nguyen', phone: '4085550188', notes: '' },
+  ]);
+  eq('csv reimport does not duplicate', csvAgain.directory.length, 3);
+  eq('csv reimport adds new person', csvAgain.stats.added, 1);
+  eq('csv reimport updates notes when non-empty', csvAgain.directory.find((c) => phoneKey(c.phone) === '5035550100')?.notes, 'Host');
+  eq('csv reimport keeps notes when incoming notes empty', csvAgain.directory.find((c) => phoneKey(c.phone) === '4155550111')?.notes, 'Board');
+
+  let data: AppData = emptyData();
+  const maya = newContact({ name: 'Maya Chen', phone: '4155550142', notes: 'Fundraiser' });
+  const jordan = newContact({ name: 'Jordan Alvarez', phone: '3125550198' });
+  data = setListContacts(data, data.activeListId, [maya, jordan]);
+  data = upsertAppDirectory(data, [maya, jordan]).data;
+  const listId = data.activeListId;
+  data = setListContacts(data, listId, [jordan]);
+  eq('removing from a list leaves All Contacts intact', data.directory.map((c) => c.name).sort(), ['Jordan Alvarez', 'Maya Chen']);
+  eq('list itself lost the removed person', data.lists[0].contacts.map((c) => c.name), ['Jordan Alvarez']);
+
+  data = createList(data, 'Volunteers', [newContact({ name: 'Priya Shah', phone: '2065550107' })]);
+  data = upsertAppDirectory(data, data.lists.find((l) => l.name === 'Volunteers')!.contacts).data;
+  const volunteersId = data.activeListId;
+  data = deleteList(data, volunteersId);
+  eq('deleting a list keeps All Contacts', data.directory.map((c) => c.name).sort(), [
+    'Jordan Alvarez',
+    'Maya Chen',
+    'Priya Shah',
+  ]);
+  eq('deleted list is gone', data.lists.some((l) => l.id === volunteersId), false);
+
+  const priya = data.directory.find((c) => c.name === 'Priya Shah')!;
+  const mayaDir = data.directory.find((c) => c.name === 'Maya Chen')!;
+  data = setListContacts(data, data.activeListId, [
+    newContact({ name: 'Maya Chen', phone: '+1 415 555 0142' }),
+  ]);
+  const added = addDirectoryContactsToList(data, data.activeListId, [mayaDir.id, priya.id]);
+  eq('adding directory people skips those already on the list', added.added, 1);
+  eq('duplicate skip count', added.skipped, 1);
+  eq('list gained only the new person', added.data.lists.find((l) => l.id === data.activeListId)?.contacts.map((c) => c.name), [
+    'Maya Chen',
+    'Priya Shah',
+  ]);
+
+  const incoming = [
+    newContact({ name: 'Maya Chen', phone: '4155550142' }),
+    newContact({ name: 'Lee Park', phone: '5035550100' }),
+  ];
+  const filtered = contactsNotAlreadyOnList(added.data.lists.find((l) => l.id === data.activeListId)!, incoming);
+  eq('import into a list skips people already there', filtered.toAdd.map((c) => c.name), ['Lee Park']);
+  eq('import skip count', filtered.skipped, 1);
+
+  const storedWithDirectory = parseV2(JSON.stringify({
+    ...migrated,
+    directory: [
+      ...migrated.directory,
+      { id: 'kept', name: 'Archived Person', phone: '6505550100', notes: 'Saved earlier', messaged: false, messagedAt: null },
+    ],
+  }))!;
+  check(
+    'stored directory keeps people who are no longer on a list',
+    storedWithDirectory.directory.some((c) => c.name === 'Archived Person'),
+  );
+  eq('reload still includes current list people', storedWithDirectory.directory.length, 4);
+
+  const fromBackfillHelper = backfillDirectory(migrated.lists);
+  eq('backfill helper matches parse backfill', fromBackfillHelper.length, 3);
 }
 
 console.log(`${passed} passed, ${failures.length} failed`);

@@ -1,3 +1,4 @@
+import { backfillDirectory } from './directory';
 import {
   DEFAULT_LIST_NAME,
   DEFAULT_TEMPLATE,
@@ -76,12 +77,18 @@ export function parseV2(raw: string | null): AppData | null {
   if (lists.length === 0) lists = [newList(DEFAULT_LIST_NAME)];
   const wanted = asString(parsed.activeListId);
   const activeListId = lists.some((list) => list.id === wanted) ? wanted : lists[0].id;
+  const storedDirectory = Array.isArray(parsed.directory) ? asContacts(parsed.directory) : null;
+  const directory =
+    storedDirectory === null
+      ? backfillDirectory(lists)
+      : backfillDirectory(lists, storedDirectory);
   return {
     version: 2,
     template: asString(parsed.template, DEFAULT_TEMPLATE) || DEFAULT_TEMPLATE,
     placeholder: asString(parsed.placeholder, 'name') || 'name',
     lists,
     activeListId,
+    directory,
     theme: asTheme(parsed.theme),
     seenSmsTip: asBoolean(parsed.seenSmsTip),
   };
@@ -98,6 +105,7 @@ export function migrateV1(raw: string | null): AppData | null {
     placeholder: asString(parsed.placeholder, 'name') || 'name',
     lists: [list],
     activeListId: list.id,
+    directory: backfillDirectory([list]),
     theme: asTheme(parsed.theme),
     seenSmsTip: asBoolean(parsed.seenSmsTip),
   };
