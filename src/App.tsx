@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Contacts } from './components/Contacts';
 import { IconInstall, IconPeople, IconQueue, IconTemplate } from './components/Icons';
 import { InstallHelp } from './components/InstallHelp';
@@ -36,6 +36,7 @@ function applyTheme(theme: ThemePreference) {
 export default function App() {
   const [data, setData] = useState<AppData>(() => loadData());
   const [tab, setTab] = useState<Tab>('queue');
+  const tabbarRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
     saveData(data);
@@ -49,6 +50,30 @@ export default function App() {
     media.addEventListener('change', onChange);
     return () => media.removeEventListener('change', onChange);
   }, [data.theme]);
+
+  useEffect(() => {
+    const bar = tabbarRef.current;
+    const viewport = window.visualViewport;
+    if (!bar || !viewport) return;
+
+    const pinToVisibleBottom = () => {
+      const gap = Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop);
+      bar.style.bottom = `${gap}px`;
+    };
+
+    pinToVisibleBottom();
+    viewport.addEventListener('resize', pinToVisibleBottom);
+    viewport.addEventListener('scroll', pinToVisibleBottom);
+    window.addEventListener('resize', pinToVisibleBottom);
+    window.addEventListener('orientationchange', pinToVisibleBottom);
+    return () => {
+      viewport.removeEventListener('resize', pinToVisibleBottom);
+      viewport.removeEventListener('scroll', pinToVisibleBottom);
+      window.removeEventListener('resize', pinToVisibleBottom);
+      window.removeEventListener('orientationchange', pinToVisibleBottom);
+      bar.style.bottom = '';
+    };
+  }, []);
 
   const list = activeList(data);
   const contacts = list.contacts;
@@ -152,24 +177,26 @@ export default function App() {
         ) : null}
       </main>
 
-      <nav className="tabbar" aria-label="Primary">
-        <TabButton
-          label="Text"
-          badge={left > 0 ? left : undefined}
-          active={tab === 'queue'}
-          onClick={() => setTab('queue')}
-        >
-          <IconQueue className="tab-icon" />
-        </TabButton>
-        <TabButton label="People" active={tab === 'people'} onClick={() => setTab('people')}>
-          <IconPeople className="tab-icon" />
-        </TabButton>
-        <TabButton label="Template" active={tab === 'template'} onClick={() => setTab('template')}>
-          <IconTemplate className="tab-icon" />
-        </TabButton>
-        <TabButton label="Install" active={tab === 'install'} onClick={() => setTab('install')}>
-          <IconInstall className="tab-icon" />
-        </TabButton>
+      <nav className="tabbar" aria-label="Primary" ref={tabbarRef}>
+        <div className="tabbar-inner">
+          <TabButton
+            label="Text"
+            badge={left > 0 ? left : undefined}
+            active={tab === 'queue'}
+            onClick={() => setTab('queue')}
+          >
+            <IconQueue className="tab-icon" />
+          </TabButton>
+          <TabButton label="People" active={tab === 'people'} onClick={() => setTab('people')}>
+            <IconPeople className="tab-icon" />
+          </TabButton>
+          <TabButton label="Template" active={tab === 'template'} onClick={() => setTab('template')}>
+            <IconTemplate className="tab-icon" />
+          </TabButton>
+          <TabButton label="Install" active={tab === 'install'} onClick={() => setTab('install')}>
+            <IconInstall className="tab-icon" />
+          </TabButton>
+        </div>
       </nav>
     </div>
   );
