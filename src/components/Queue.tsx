@@ -1,0 +1,316 @@
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { avatarColor, initials } from '../lib/format';
+import { isIOS } from '../lib/platform';
+import { buildSmsHref, formatPhoneDisplay } from '../lib/sms';
+import { personalize } from '../lib/template';
+import type { Contact } from '../lib/types';
+
+type Props = {
+  contacts: Contact[];
+  listName: string;
+  listSwitcher: ReactNode;
+  template: string;
+  placeholder: string;
+  seenSmsTip: boolean;
+  onDismissTip: () => void;
+  onMarkMessaged: (id: string, messaged: boolean) => void;
+  onResetAll: () => void;
+  onAddPeople: () => void;
+  onEditTemplate: () => void;
+};
+
+export function Queue({
+  contacts,
+  listName,
+  listSwitcher,
+  template,
+  placeholder,
+  seenSmsTip,
+  onDismissTip,
+  onMarkMessaged,
+  onResetAll,
+  onAddPeople,
+  onEditTemplate,
+}: Props) {
+  const ios = useMemo(() => isIOS(), []);
+  const pending = contacts.filter((contact) => !contact.messaged);
+  const sent = contacts.filter((contact) => contact.messaged);
+
+  const [focusId, setFocusId] = useState<string | null>(null);
+  const [awaitingId, setAwaitingId] = useState<string | null>(null);
+  const [confirmReset, setConfirmReset] = useState(false);
+
+  const current =
+    (focusId ? pending.find((contact) => contact.id === focusId) : undefined) ??
+    pending[0] ??
+    null;
+
+  useEffect(() => {
+    if (focusId && !pending.some((contact) => contact.id === focusId)) {
+      setFocusId(null);
+    }
+  }, [focusId, pending]);
+
+  const preview = current
+    ? personalize(template, current.name, placeholder)
+    : personalize(template, 'Alex', placeholder);
+  const canText = Boolean(current && current.phone.trim());
+  const smsHref =
+    current && canText ? buildSmsHref(current.phone, preview, ios) : undefined;
+
+  function skip() {
+    if (!current || pending.length < 2) return;
+    const index = pending.findIndex((contact) => contact.id === current.id);
+    const next = pending[(index + 1) % pending.length];
+    if (next) setFocusId(next.id);
+  }
+
+  function onTextClick() {
+    if (!current) return;
+    setAwaitingId(current.id);
+  }
+
+  const awaiting = awaitingId
+    ? contacts.find((contact) => contact.id === awaitingId)
+    : undefined;
+
+  return (
+    <section className="page">
+      <header className="page-header">
+        <h1>Text Personal</h1>
+        <p className="lede">
+          {contacts.length === 0
+            ? `Add people to ${listName}, then text them one at a time.`
+            : pending.length === 0
+              ? `Everyone in ${listName} has been marked as sent.`
+              : `${pending.length} of ${contacts.length} left to text in ${listName}.`}
+        </p>
+      </header>
+
+      {listSwitcher}
+
+      {!seenSmsTip ? (
+        <div className="banner">
+          <p>
+            Tapping Text opens your Messages app with the personalized note already
+            filled in. You send it yourself — this app never sends a text on its own.
+          </p>
+          <button type="button" className="text-button" onClick={onDismissTip}>
+            Got it
+          </button>
+        </div>
+      ) : null}
+
+      {contacts.length === 0 ? (
+        <div className="empty-card">
+          <p>Start by adding someone to text, or write your message template first.</p>
+          <div className="toolbar">
+            <button type="button" className="button button-primary" onClick={onAddPeople}>
+              Add people
+            </button>
+            <button type="button" className="button button-secondary" onClick={onEditTemplate}>
+              Edit template
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {contacts.length > 0 && pending.length === 0 ? (
+        <div className="empty-card">
+          <p>Nice work. You can reset the sent marks when you want to go through the list again.</p>
+          {confirmReset ? (
+            <div className="toolbar">
+              <button
+                type="button"
+                className="button button-primary"
+                onClick={() => {
+                  onResetAll();
+                  setConfirmReset(false);
+                }}
+              >
+                Confirm reset
+              </button>
+              <button
+                type="button"
+                className="button button-secondary"
+                onClick={() => setConfirmReset(false)}
+              >
+                Cancel
+              </button>
+            </div>
+          ) : (
+            <button type="button" className="button button-secondary" onClick={() => setConfirmReset(true)}>
+              Mark everyone as not yet
+            </button>
+          )}
+        </div>
+      ) : null}
+
+      {current ? (
+        <article className="focus-card">
+          <div className="focus-identity">
+            <span
+              className="avatar avatar-lg"
+              style={{ background: avatarColor(current.id + current.name) }}
+              aria-hidden="true"
+            >
+              {initials(current.name)}
+            </span>
+            <div>
+              <h2 className="focus-name">{current.name || 'Untitled'}</h2>
+              <p className="person-meta">
+                {current.phone ? formatPhoneDisplay(current.phone) : 'Add a phone number first'}
+              </p>
+              {current.notes ? <p className="person-notes">{current.notes}</p> : null}
+            </div>
+          </div>
+
+          <div className="preview-card preview-embedded">
+            <div className="preview-label">Message preview</div>
+            <pre className="preview-body">{preview || 'Your template is empty.'}</pre>
+          </div>
+
+          {smsHref ? (
+            <a className="button button-primary button-xl" href={smsHref} onClick={onTextClick}>
+              Text {current.name || 'this person'}
+            </a>
+          ) : (
+            <button type="button" className="button button-primary button-xl" disabled>
+              Add a phone number to text
+            </button>
+          )}
+
+          <div className="toolbar">
+            {pending.length > 1 ? (
+              <button type="button" className="button button-secondary" onClick={skip}>
+                Skip for now
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="button button-secondary"
+              onClick={() => onMarkMessaged(current.id, true)}
+            >
+              Mark as sent
+            </button>
+          </div>
+        </article>
+      ) : null}
+
+      {pending.length > 1 ? (
+        <div className="queue-list-wrap">
+          <h3 className="list-heading">Up next</h3>
+          <ul className="people-list compact">
+            {pending
+              .filter((contact) => contact.id !== current?.id)
+              .map((contact) => (
+                <li key={contact.id}>
+                  <button
+                    type="button"
+                    className="person-row person-button"
+                    onClick={() => setFocusId(contact.id)}
+                  >
+                    <span
+                      className="avatar"
+                      style={{ background: avatarColor(contact.id + contact.name) }}
+                      aria-hidden="true"
+                    >
+                      {initials(contact.name)}
+                    </span>
+                    <span className="person-copy">
+                      <span className="person-name">{contact.name || 'Untitled'}</span>
+                      <span className="person-meta">
+                        {contact.phone ? formatPhoneDisplay(contact.phone) : 'No phone number'}
+                      </span>
+                    </span>
+                    <span className="row-action">Choose</span>
+                  </button>
+                </li>
+              ))}
+          </ul>
+        </div>
+      ) : null}
+
+      {sent.length > 0 && pending.length > 0 ? (
+        <details className="sent-details">
+          <summary>
+            {sent.length} already marked as sent
+          </summary>
+          <ul className="people-list compact">
+            {sent.map((contact) => (
+              <li key={contact.id} className="person-row">
+                <span className="person-copy">
+                  <span className="person-name">
+                    {contact.name}
+                    <span className="pill pill-sent">Sent</span>
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  className="button button-ghost"
+                  onClick={() => onMarkMessaged(contact.id, false)}
+                >
+                  Not yet
+                </button>
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
+
+      {sent.length > 0 && pending.length > 0 && !confirmReset ? (
+        <button type="button" className="text-button reset-link" onClick={() => setConfirmReset(true)}>
+          Reset all sent marks
+        </button>
+      ) : null}
+      {confirmReset && pending.length > 0 ? (
+        <div className="banner">
+          Reset sent marks for everyone?
+          <div className="toolbar">
+            <button
+              type="button"
+              className="button button-primary"
+              onClick={() => {
+                onResetAll();
+                setConfirmReset(false);
+              }}
+            >
+              Reset
+            </button>
+            <button type="button" className="button button-secondary" onClick={() => setConfirmReset(false)}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {awaiting ? (
+        <div className="sheet" role="dialog" aria-modal="true" aria-labelledby="sent-confirm-title">
+          <div className="sheet-card">
+            <h2 id="sent-confirm-title">Did you send the text to {awaiting.name}?</h2>
+            <p className="lede">If you did, they&apos;ll be marked as sent so you can move to the next person.</p>
+            <div className="sheet-actions">
+              <button
+                type="button"
+                className="button button-secondary"
+                onClick={() => setAwaitingId(null)}
+              >
+                Not yet
+              </button>
+              <button
+                type="button"
+                className="button button-primary"
+                onClick={() => {
+                  onMarkMessaged(awaiting.id, true);
+                  setAwaitingId(null);
+                }}
+              >
+                Mark as sent
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+    </section>
+  );
+}

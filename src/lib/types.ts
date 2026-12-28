@@ -1,0 +1,85 @@
+export type ThemePreference = 'system' | 'light' | 'dark';
+
+export interface Contact {
+  id: string;
+  name: string;
+  phone: string;
+  notes: string;
+  messaged: boolean;
+  messagedAt: number | null;
+}
+
+/** A named preset list of people, with its own sent/unsent progress. */
+export interface PresetList {
+  id: string;
+  name: string;
+  contacts: Contact[];
+  createdAt: number;
+}
+
+export interface AppData {
+  version: 2;
+  /** Shared across all lists. */
+  template: string;
+  placeholder: string;
+  lists: PresetList[];
+  activeListId: string;
+  theme: ThemePreference;
+  seenSmsTip: boolean;
+}
+
+/** Current storage key (v2 format with preset lists). */
+export const STORAGE_KEY = 'text-personal:v2';
+/** Legacy key (v1 format with a single flat contact list). Kept as a backup after migration. */
+export const LEGACY_STORAGE_KEY = 'text-personal:v1';
+
+export const DEFAULT_LIST_NAME = 'My list';
+
+export const DEFAULT_TEMPLATE = `Hi <name>,
+
+I wanted to reach out personally.`;
+
+export function newId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `id-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+export function newContact(partial?: Partial<Contact>): Contact {
+  return {
+    id: newId(),
+    name: '',
+    phone: '',
+    notes: '',
+    messaged: false,
+    messagedAt: null,
+    ...partial,
+  };
+}
+
+export function newList(name: string, contacts: Contact[] = []): PresetList {
+  return {
+    id: newId(),
+    name: name.trim() || 'Untitled list',
+    contacts,
+    createdAt: Date.now(),
+  };
+}
+
+export function emptyData(): AppData {
+  const list = newList(DEFAULT_LIST_NAME);
+  return {
+    version: 2,
+    template: DEFAULT_TEMPLATE,
+    placeholder: 'name',
+    lists: [list],
+    activeListId: list.id,
+    theme: 'dark',
+    seenSmsTip: false,
+  };
+}
+
+export function activeList(data: AppData): PresetList {
+  return data.lists.find((list) => list.id === data.activeListId) ?? data.lists[0];
+}

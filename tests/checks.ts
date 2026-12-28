@@ -1,0 +1,369 @@
+import {
+  appendToList,
+  createList,
+  deleteList,
+  pendingCount,
+  renameList,
+  setActiveContacts,
+  switchList,
+} from '../src/lib/lists';
+import { migrateV1, parseV2, resolveStoredData } from '../src/lib/storage';
+import { emptyData, newContact, type AppData } from '../src/lib/types';
+import {
+  applyMapping,
+  detectMapping,
+  listNameFromFilename,
+  parseContactsCsv,
+  parseCsvTable,
+} from '../src/lib/csv';
+import { personalize } from '../src/lib/template';
+import { buildSmsHref } from '../src/lib/sms';
+
+let passed = 0;
+const failures: string[] = [];
+
+function check(name: string, condition: boolean, detail?: unknown) {
+  if (condition) {
+    passed += 1;
+  } else {
+    failures.push(name);
+    console.error('FAIL', name, detail ?? '');
+  }
+}
+
+function eq(name: string, actual: unknown, expected: unknown) {
+  check(name, JSON.stringify(actual) === JSON.stringify(expected), { actual, expected });
+}
+
+// ---------- Preset lists ----------
+{
+  let data: AppData = emptyData();
+  eq('starts with one default list', data.lists.length, 1);
+  const defaultId = data.activeListId;
+
+  data = setActiveContacts(data, [
+    newContact({ name: 'Maya', phone: '4155550142', messaged: true, messagedAt: 1 }),
+    newContact({ name: 'Jordan', phone: '3125550198' }),
+  ]);
+  data = createList(data, 'Volunteers');
+  check('create list switches to it', data.lists.find((l) => l.id === data.activeListId)?.name === 'Volunteers');
+  eq('new list starts empty', data.lists.find((l) => l.id === data.activeListId)?.contacts.length, 0);
+  const volunteersId = data.activeListId;
+
+  data = setActiveContacts(data, [
+    newContact({ name: 'Priya', phone: '2065550107', messaged: true, messagedAt: 2 }),
+    newContact({ name: 'Sam', phone: '2065550108' }),
+    newContact({ name: 'Lee', phone: '2065550109' }),
+  ]);
+
+  data = switchList(data, defaultId);
+  eq('switching back shows original contacts', data.lists.find((l) => l.id === data.activeListId)?.contacts.map((c) => c.name), ['Maya', 'Jordan']);
+  const original = data.lists.find((l) => l.id === defaultId)!;
+  eq('original list keeps its own sent progress', original.contacts.map((c) => c.messaged), [true, false]);
+  eq('original pending count', pendingCount(original), 1);
+
+  const volunteers = data.lists.find((l) => l.id === volunteersId)!;
+  eq('other list keeps its own sent progress', volunteers.contacts.map((c) => c.messaged), [true, false, false]);
+  eq('other list pending count', pendingCount(volunteers), 2);
+
+  data = renameList(data, volunteersId, '  Spring volunteers ');
+  eq('rename trims and applies', data.lists.find((l) => l.id === volunteersId)?.name, 'Spring volunteers');
+  data = renameList(data, volunteersId, '   ');
+  eq('blank rename ignored', data.lists.find((l) => l.id === volunteersId)?.name, 'Spring volunteers');
+
+  data = switchList(data, volunteersId);
+  data = deleteList(data, volunteersId);
+  eq('delete removes list', data.lists.length, 1);
+  eq('deleting active list activates a neighbour', data.activeListId, defaultId);
+  eq('remaining list intact', data.lists[0].contacts.length, 2);
+
+  data = deleteList(data, defaultId);
+  eq('deleting last list leaves a fresh empty list', data.lists.length, 1);
+  eq('fresh list is empty', data.lists[0].contacts.length, 0);
+  eq('fresh list is active', data.activeListId, data.lists[0].id);
+
+  data = createList(data, 'Gala');
+  data = createList(data, 'Gala');
+  eq('duplicate names allowed as separate lists', data.lists.filter((l) => l.name === 'Gala').length, 2);
+}
+
+// ---------- v1 -> v2 migration ----------
+{
+  const v1 = JSON.stringify({
+    template: 'Hello <name>!',
+    placeholder: 'name',
+    theme: 'dark',
+    seenSmsTip: true,
+    contacts: [
+      { id: 'a', name: 'Maya Chen', phone: '+1 415 555 0142', notes: 'Fundraiser', messaged: true, messagedAt: 123 },
+      { id: 'b', name: 'Jordan Alvarez', phone: '312-555-0198', notes: '', messaged: false, messagedAt: null },
+    ],
+  });
+
+  const migrated = migrateV1(v1)!;
+  eq('migration version', migrated.version, 2);
+  eq('migration creates one default list', migrated.lists.length, 1);
+  eq('default list name', migrated.lists[0].name, 'My list');
+  eq('default list is active', migrated.activeListId, migrated.lists[0].id);
+  eq('contacts preserved', migrated.lists[0].contacts.map((c) => c.name), ['Maya Chen', 'Jordan Alvarez']);
+  eq('sent progress preserved', migrated.lists[0].contacts[0].messaged, true);
+  eq('messagedAt preserved', migrated.lists[0].contacts[0].messagedAt, 123);
+  eq('notes preserved', migrated.lists[0].contacts[0].notes, 'Fundraiser');
+  eq('template preserved', migrated.template, 'Hello <name>!');
+  eq('theme preserved', migrated.theme, 'dark');
+  eq('tip flag preserved', migrated.seenSmsTip, true);
+
+  const fromV1Only = resolveStoredData(null, v1);
+  check('load migrates when only v1 exists', fromV1Only.migratedFromV1);
+  eq('loaded migrated contacts', fromV1Only.data.lists[0].contacts.length, 2);
+
+  // Once v2 exists, it wins and v1 is not re-migrated.
+  let v2data = fromV1Only.data;
+  v2data = createList(v2data, 'Second list');
+  const fromBoth = resolveStoredData(JSON.stringify(v2data), v1);
+  check('v2 preferred over v1', !fromBoth.migratedFromV1);
+  eq('v2 lists kept', fromBoth.data.lists.length, 2);
+  eq('v2 active list kept', fromBoth.data.activeListId, v2data.activeListId);
+
+  const fresh = resolveStoredData(null, null);
+  check('fresh install not marked migrated', !fresh.migratedFromV1);
+  eq('fresh install has one list', fresh.data.lists.length, 1);
+  eq('fresh install defaults to dark theme', fresh.data.theme, 'dark');
+  eq('empty data defaults to dark theme', emptyData().theme, 'dark');
+
+  eq('corrupt v2 falls back to v1', resolveStoredData('{not json', v1).data.lists[0].contacts.length, 2);
+  eq('corrupt everything gives empty data', resolveStoredData('nope', 'nope').data.lists[0].contacts.length, 0);
+
+  // Round trip through v2 parser keeps lists and progress.
+  const roundTrip = parseV2(JSON.stringify(v2data))!;
+  eq('v2 round trip lists', roundTrip.lists.map((l) => l.name), ['My list', 'Second list']);
+  eq('v2 round trip progress', roundTrip.lists[0].contacts[0].messaged, true);
+
+  // Bad activeListId falls back to first list.
+  const badActive = parseV2(JSON.stringify({ ...v2data, activeListId: 'missing' }))!;
+  eq('invalid active list falls back', badActive.activeListId, badActive.lists[0].id);
+
+  // appendToList targets a specific list only.
+  const appended = appendToList(v2data, v2data.lists[0].id, [newContact({ name: 'New', phone: '5551234567' })]);
+  eq('append adds to target list', appended.lists[0].contacts.length, 3);
+  eq('append leaves other list alone', appended.lists[1].contacts.length, 0);
+}
+
+// ---------- Airtable-style CSV ----------
+{
+  const airtable = [
+    'Record ID,First Name,Last Name,Email,Status,Cell Phone,City,State,Zip,Tags,Assigned To,Last Contacted,Notes,Donation Total,Event',
+    'recAAA111,Maya,Chen,maya@example.com,Confirmed,(415) 555-0142,Oakland,CA,94607,"vip, donor",Alex,2026-01-15,"Prefers texts",250,Gala',
+    'recBBB222,Jordan,Alvarez,jordan@example.com,Invited,+1 312-555-0198,Chicago,IL,60601,donor,Sam,2026-02-01,,100,Gala',
+    'recCCC333,Sam,Okonkwo,sam@example.com,Invited,,London,,,new,Sam,,,0,Gala',
+    'recDDD444,Priya,Shah,priya@example.com,Confirmed,206.555.0107,Seattle,WA,98101,,Alex,2026-03-03,"Allergic to peanuts, bring alt",75,Gala',
+    'recEEE555,Lee,Park,lee@example.com,Declined,   ,Portland,OR,97201,,Alex,,,0,Gala',
+  ].join('\n');
+
+  const table = parseCsvTable('\uFEFF' + airtable);
+  check('header detected', table.hasHeader);
+  eq('column count', table.headers.length, 15);
+  eq('row count', table.rows.length, 5);
+
+  const mapping = detectMapping(table);
+  eq('detects split first name', mapping.nameMode, 'split');
+  eq('first name column', table.headers[mapping.firstNameColumn ?? -1], 'First Name');
+  eq('last name column', table.headers[mapping.lastNameColumn ?? -1], 'Last Name');
+  eq('cell phone column', table.headers[mapping.phoneColumn ?? -1], 'Cell Phone');
+  eq('notes column', table.headers[mapping.notesColumn ?? -1], 'Notes');
+
+  const result = applyMapping(table, mapping);
+  eq('imports rows with phone', result.contacts.map((c) => c.name), ['Maya Chen', 'Jordan Alvarez', 'Priya Shah']);
+  eq('phones kept as written', result.contacts.map((c) => c.phone), ['(415) 555-0142', '+1 312-555-0198', '206.555.0107']);
+  eq('notes imported', result.contacts[0].notes, 'Prefers texts');
+  eq('quoted comma in notes preserved', result.contacts[2].notes, 'Allergic to peanuts, bring alt');
+  eq('skips blank-phone rows', result.skippedNoPhone, 2);
+  eq('ignored other columns', result.ignoredColumns, 11);
+  eq('used columns', result.usedColumns.length, 4);
+
+  // Full Name preferred over First/Last when both exist.
+  const both = parseCsvTable('Full Name,First Name,Last Name,Mobile #\n"Chen, Maya",Maya,Chen,4155550142');
+  const bothMap = detectMapping(both);
+  eq('full name preferred', bothMap.nameMode, 'single');
+  eq('full name column', both.headers[bothMap.nameColumn ?? -1], 'Full Name');
+  eq('full name value', applyMapping(both, bothMap).contacts[0].name, 'Chen, Maya');
+
+  // Unusual phone header: sniff values.
+  const sniff = parseCsvTable(
+    'Name,Reach me at,Company,Joined\nMaya Chen,+44 20 7946 0958,Acme,2025-04-01\nJordan Alvarez,(312) 555-0198,Beta,2025-05-02\nPriya Shah,206-555-0107,Gamma,2025-06-03',
+  );
+  const sniffMap = detectMapping(sniff);
+  eq('sniffs phone column by values', sniff.headers[sniffMap.phoneColumn ?? -1], 'Reach me at');
+  eq('sniff keeps name', sniff.headers[sniffMap.nameColumn ?? -1], 'Name');
+  eq('sniff import count', applyMapping(sniff, sniffMap).contacts.length, 3);
+
+  // Mobile preferred over a generic phone column.
+  const multi = parseCsvTable('Name,Home Phone,Mobile\nMaya,4155550000,4155551111');
+  eq('prefers mobile over home phone', multi.headers[detectMapping(multi).phoneColumn ?? -1], 'Mobile');
+
+  // Header variants
+  const variants = parseCsvTable('Contact Name,Cellphone,Comments\nMaya Chen,4155550142,Hi');
+  const vMap = detectMapping(variants);
+  eq('contact name header', variants.headers[vMap.nameColumn ?? -1], 'Contact Name');
+  eq('cellphone header', variants.headers[vMap.phoneColumn ?? -1], 'Cellphone');
+  eq('comments as notes', variants.headers[vMap.notesColumn ?? -1], 'Comments');
+
+  // First name only (no last name column)
+  const firstOnly = parseCsvTable('First Name,Phone\nMaya,4155550142');
+  const foMap = detectMapping(firstOnly);
+  eq('first-only uses split mode', foMap.nameMode, 'split');
+  eq('first-only name', applyMapping(firstOnly, foMap).contacts[0].name, 'Maya');
+
+  // No header: positional / sniff
+  const noHeader = parseCsvTable('Maya Chen,+1 415 555 0142\nJordan,312-555-0198');
+  check('no header detected', !noHeader.hasHeader);
+  const nh = applyMapping(noHeader, detectMapping(noHeader));
+  eq('no-header names', nh.contacts.map((c) => c.name), ['Maya Chen', 'Jordan']);
+  eq('no-header phones', nh.contacts.map((c) => c.phone), ['+1 415 555 0142', '312-555-0198']);
+
+  // Simple legacy format still works
+  eq(
+    'simple name,phone csv',
+    parseContactsCsv('name,phone\nMaya Chen,+1 415 555 0142\nJordan,312-555-0198').map((c) => c.name),
+    ['Maya Chen', 'Jordan'],
+  );
+
+  // Semicolon-delimited export
+  const semi = parseCsvTable('First Name;Last Name;Mobile\nMaya;Chen;4155550142');
+  eq('semicolon delimiter', semi.delimiter, ';');
+  eq('semicolon import', applyMapping(semi, detectMapping(semi)).contacts[0].name, 'Maya Chen');
+
+  // Manual override: user picks a different phone column
+  const override = applyMapping(table, { ...mapping, phoneColumn: table.headers.indexOf('Zip') });
+  check('manual phone override changes result', override.contacts.length !== result.contacts.length || override.contacts[0]?.phone !== result.contacts[0]?.phone);
+
+  eq('list name from filename', listNameFromFilename('Spring Gala - Grid view.csv'), 'Spring Gala - Grid view');
+  eq('list name from filename uppercase ext', listNameFromFilename('Volunteers.CSV'), 'Volunteers');
+}
+
+// ---------- Existing behavior still intact ----------
+{
+  eq('placeholder', personalize('Hi <NAME> and {{name}}', 'Maya'), 'Hi Maya and Maya');
+  eq('ios sms', buildSmsHref('+1 (415) 555-0142', 'Hi Maya', true), 'sms:+14155550142&body=Hi%20Maya');
+  eq('android sms', buildSmsHref('312-555-0198', 'Hi Jordan', false), 'sms:3125550198?body=Hi%20Jordan');
+}
+
+
+// ---------- vCard (.vcf) import ----------
+{
+  const { parseVCards, unfoldLines, unescapeValue } = await import('../src/lib/vcard');
+
+  const apple = [
+    'BEGIN:VCARD',
+    'VERSION:3.0',
+    'PRODID:-//Apple Inc.//iPhone OS 18.0//EN',
+    'N:Chen;Maya;;;',
+    'FN:Maya Chen',
+    'item1.TEL;type=pref:+1 (415) 555-0100',
+    'item1.X-ABLabel:_$!<Home>!$_',
+    'item2.TEL;type=CELL;type=VOICE:+1 (415) 555-0142',
+    'item2.X-ABLabel:_$!<Mobile>!$_',
+    'TEL;type=FAX;type=WORK:+1 (415) 555-0199',
+    'NOTE:Prefers texts\\, not calls\\; evenings',
+    'END:VCARD',
+    'BEGIN:VCARD',
+    'VERSION:3.0',
+    'N:Alvarez;Jordan;;;',
+    'FN:Jordan Alvarez',
+    'TEL;type=HOME;type=VOICE:312-555-0101',
+    'TEL;type=IPHONE;type=CELL;type=VOICE;type=pref:312-555-0198',
+    'TEL;type=WORK;type=FAX:312-555-0102',
+    'END:VCARD',
+    'BEGIN:VCARD',
+    'VERSION:3.0',
+    'N:Okonkwo;Sam;;;',
+    'FN:',
+    'TEL;type=WORK:415-555-0111',
+    'TEL;type=HOME:415-555-0112',
+    'END:VCARD',
+    'BEGIN:VCARD',
+    'VERSION:3.0',
+    'N:Shah;Priya;;;',
+    'FN:Priya Shah',
+    'EMAIL:priya@example.com',
+    'END:VCARD',
+    'BEGIN:VCARD',
+    'VERSION:3.0',
+    'N:Park;Lee;;;',
+    'FN:Lee Park',
+    'TEL;type=FAX:503-555-0100',
+    'END:VCARD',
+  ].join('\r\n');
+
+  const parsed = parseVCards(apple);
+  eq('apple vcard total', parsed.total, 5);
+  eq('apple imported names', parsed.contacts.map((c) => c.name), ['Maya Chen', 'Jordan Alvarez', 'Sam Okonkwo', 'Lee Park']);
+  eq('item TEL prefers mobile over home', parsed.contacts[0].phone, '+1 (415) 555-0142');
+  eq('note unescaped', parsed.contacts[0].notes, 'Prefers texts, not calls; evenings');
+  eq('IPHONE preferred over home and fax', parsed.contacts[1].phone, '312-555-0198');
+  eq('blank FN falls back to N', parsed.contacts[2].name, 'Sam Okonkwo');
+  eq('work used when no mobile', parsed.contacts[2].phone, '415-555-0111');
+  eq('fax-only contact kept', parsed.contacts[3].phone, '503-555-0100');
+  eq('missing phone skipped', parsed.skippedNoPhone, 1);
+
+  // Folded lines
+  const folded = 'BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Folded\r\n  Name\r\nTEL;type=CELL:+1 650 555\r\n\t 0133\r\nNOTE:Line one\\nLine\r\n  two\r\nEND:VCARD\r\n';
+  const foldedResult = parseVCards(folded);
+  eq('folded FN', foldedResult.contacts[0]?.name, 'Folded Name');
+  eq('folded TEL', foldedResult.contacts[0]?.phone, '+1 650 555 0133');
+  eq('folded NOTE', foldedResult.contacts[0]?.notes, 'Line one\nLine two');
+  eq('unfold helper', unfoldLines('A\n B\n\tC'), ['ABC']);
+
+  // Escapes
+  eq('unescape', unescapeValue('A\\, B\\; C\\\\ D\\nE'), 'A, B; C\\ D\nE');
+  const escaped = parseVCards('BEGIN:VCARD\nVERSION:3.0\nFN:Ann\\, Marie \\\\ Co\nTEL:6505550100\nNOTE:Say \\"hi\\"\nEND:VCARD\n');
+  // \" is not a standard vCard escape but backslash is dropped, leaving the quote
+  eq('escaped FN', escaped.contacts[0].name, 'Ann, Marie \\ Co');
+
+  // vCard 4 tel: URI
+  const v4 = parseVCards('BEGIN:VCARD\nVERSION:4.0\nFN:Uri Person\nTEL;TYPE=home:tel:+1-555-010-9999\nTEL;TYPE="cell,voice";VALUE=uri:tel:+1-555-010-1234\nEND:VCARD\n');
+  eq('vcard 4 prefers cell tel uri', v4.contacts[0].phone, '+1-555-010-1234');
+
+  // vCard 2.1 bare types and quoted-printable
+  const v21 = [
+    'BEGIN:VCARD',
+    'VERSION:2.1',
+    'N:Garc=C3=ADa;Jos=C3=A9;;;',
+    'FN;CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:Jos=C3=A9 Garc=C3=ADa',
+    'TEL;HOME:2125550100',
+    'TEL;CELL:2125550199',
+    'NOTE;ENCODING=QUOTED-PRINTABLE:Caf=C3=A9 =',
+    'meeting',
+    'END:VCARD',
+  ].join('\r\n');
+  const v21Result = parseVCards(v21);
+  eq('qp FN decoded', v21Result.contacts[0]?.name, 'José García');
+  eq('vcard 2.1 cell bare type', v21Result.contacts[0]?.phone, '2125550199');
+  eq('qp note soft break', v21Result.contacts[0]?.notes, 'Café meeting');
+
+  // N fallback when FN missing entirely, and Apple iPhone label
+  const noFn = parseVCards([
+    'BEGIN:VCARD',
+    'VERSION:3.0',
+    'N:Nguyen;Kim;Thi;;',
+    'item1.TEL:4085550100',
+    'item1.X-ABLabel:_$!<Home>!$_',
+    'item2.TEL:4085550188',
+    'item2.X-ABLabel:iPhone',
+    'END:VCARD',
+  ].join('\n'));
+  eq('missing FN uses N', noFn.contacts[0].name, 'Kim Thi Nguyen');
+  eq('iPhone label preferred', noFn.contacts[0].phone, '4085550188');
+
+  // Single contact file
+  const single = parseVCards('BEGIN:VCARD\nVERSION:3.0\nFN:Solo\nTEL;type=MOBILE:9175550101\nEND:VCARD\n');
+  eq('single contact', single.contacts.length, 1);
+  eq('mobile type', single.contacts[0].phone, '9175550101');
+
+  // PREF beats unlabeled
+  const pref = parseVCards('BEGIN:VCARD\nFN:Pref\nTEL;type=HOME:1115550100\nTEL;type=WORK;type=pref:2225550100\nEND:VCARD\n');
+  eq('pref preferred', pref.contacts[0].phone, '2225550100');
+}
+
+console.log(`${passed} passed, ${failures.length} failed`);
+if (failures.length) process.exit(1);
