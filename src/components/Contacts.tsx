@@ -10,17 +10,27 @@ import {
 } from '../lib/csv';
 import { avatarColor, initials } from '../lib/format';
 import { formatPhoneDisplay, phoneDigitCount } from '../lib/sms';
-import { newContact, type Contact } from '../lib/types';
+import { newContact, type Contact, type PresetList } from '../lib/types';
 import { IconClose, IconPlus } from './Icons';
 import { ImportSheet, VcardImportSheet, type ImportDestination } from './ImportSheet';
 import { looksLikeVCard, parseVCards, type VCardParseResult } from '../lib/vcard';
+import { AllContacts, type AddTarget } from './AllContacts';
+
+type PeopleView = 'list' | 'directory';
 
 type Props = {
   contacts: Contact[];
+  directory: Contact[];
+  lists: PresetList[];
+  activeListId: string;
   currentListName: string;
   listSwitcher: ReactNode;
   onChange: (contacts: Contact[]) => void;
   onImport: (contacts: Contact[], destination: ImportDestination) => string;
+  onDirectoryAdd: (person: Pick<Contact, 'name' | 'phone' | 'notes'>) => void;
+  onDirectoryEdit: (id: string, person: Pick<Contact, 'name' | 'phone' | 'notes'>) => void;
+  onDirectoryDelete: (id: string) => void;
+  onAddDirectoryToList: (contactIds: string[], target: AddTarget) => string;
 };
 
 type Draft = {
@@ -32,7 +42,21 @@ type Draft = {
 
 const emptyDraft = (): Draft => ({ id: null, name: '', phone: '', notes: '' });
 
-export function Contacts({ contacts, currentListName, listSwitcher, onChange, onImport }: Props) {
+export function Contacts({
+  contacts,
+  directory,
+  lists,
+  activeListId,
+  currentListName,
+  listSwitcher,
+  onChange,
+  onImport,
+  onDirectoryAdd,
+  onDirectoryEdit,
+  onDirectoryDelete,
+  onAddDirectoryToList,
+}: Props) {
+  const [view, setView] = useState<PeopleView>('list');
   const [query, setQuery] = useState('');
   const [draft, setDraft] = useState<Draft | null>(null);
   const [confirmId, setConfirmId] = useState<string | null>(null);
@@ -183,14 +207,58 @@ export function Contacts({ contacts, currentListName, listSwitcher, onChange, on
         <div>
           <h1>People</h1>
           <p className="lede">
-            {contacts.length === 0
-              ? 'Add people one at a time or import a CSV.'
-              : `${contacts.length} ${contacts.length === 1 ? 'person' : 'people'} in ${currentListName}.`}
+            {view === 'directory'
+              ? directory.length === 0
+                ? 'Everyone you add or import is saved here across all lists.'
+                : `${directory.length} ${directory.length === 1 ? 'person' : 'people'} saved in All Contacts.`
+              : contacts.length === 0
+                ? 'Add people one at a time or import a CSV.'
+                : `${contacts.length} ${contacts.length === 1 ? 'person' : 'people'} in ${currentListName}.`}
           </p>
         </div>
       </header>
 
-      {listSwitcher}
+      <div className="segmented people-scope" role="tablist" aria-label="People view">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={view === 'list'}
+          className={view === 'list' ? 'segmented-option is-active' : 'segmented-option'}
+          onClick={() => setView('list')}
+        >
+          This List ({contacts.length})
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={view === 'directory'}
+          className={view === 'directory' ? 'segmented-option is-active' : 'segmented-option'}
+          onClick={() => setView('directory')}
+        >
+          All Contacts ({directory.length})
+        </button>
+      </div>
+
+      {view === 'list' ? listSwitcher : null}
+
+      {view === 'directory' ? (
+        <AllContacts
+          directory={directory}
+          lists={lists}
+          activeListId={activeListId}
+          currentListName={currentListName}
+          importMessage={importMessage}
+          onDismissImportMessage={() => setImportMessage(null)}
+          onAdd={onDirectoryAdd}
+          onEdit={onDirectoryEdit}
+          onDelete={onDirectoryDelete}
+          onAddToList={onAddDirectoryToList}
+          onImportClick={() => fileRef.current?.click()}
+        />
+      ) : null}
+
+      {view === 'list' ? (
+      <>
 
       <div className="toolbar-stack">
         <button type="button" className="button button-primary" onClick={openNew}>
@@ -211,17 +279,6 @@ export function Contacts({ contacts, currentListName, listSwitcher, onChange, on
           </button>
         ) : null}
         </div>
-        <input
-          ref={fileRef}
-          type="file"
-          accept=".csv,.vcf,.vcard,text/csv,text/vcard,text/x-vcard"
-          className="visually-hidden"
-          onChange={(event) => {
-            const file = event.target.files?.[0];
-            if (file) onImportFile(file);
-            event.target.value = '';
-          }}
-        />
         <p className="field-hint import-tip">
           iPhone: Contacts → Lists → touch and hold a list → Export → Save to Files, then pick the .vcf file here.
         </p>
@@ -315,6 +372,21 @@ export function Contacts({ contacts, currentListName, listSwitcher, onChange, on
         </ul>
       )}
 
+      </>
+      ) : null}
+
+      <input
+        ref={fileRef}
+        type="file"
+        accept=".csv,.vcf,.vcard,text/csv,text/vcard,text/x-vcard"
+        className="visually-hidden"
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          if (file) onImportFile(file);
+          event.target.value = '';
+        }}
+      />
+
       {pendingVcard ? (
         <VcardImportSheet
           fileName={pendingVcard.fileName}
@@ -323,6 +395,7 @@ export function Contacts({ contacts, currentListName, listSwitcher, onChange, on
           skippedNoPhone={pendingVcard.result.skippedNoPhone}
           defaultListName={pendingVcard.defaultListName}
           currentListName={currentListName}
+          defaultDestination={view === 'directory' ? 'directory' : 'new'}
           onCancel={() => setPendingVcard(null)}
           onImport={(destination) => {
             const imported = pendingVcard.result.contacts.map((row) =>
@@ -347,6 +420,7 @@ export function Contacts({ contacts, currentListName, listSwitcher, onChange, on
           initialMapping={pendingImport.mapping}
           defaultListName={pendingImport.defaultListName}
           currentListName={currentListName}
+          defaultDestination={view === 'directory' ? 'directory' : 'new'}
           onCancel={() => setPendingImport(null)}
           onImport={confirmImport}
         />

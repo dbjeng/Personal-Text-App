@@ -24,6 +24,11 @@ export interface AppData {
   placeholder: string;
   lists: PresetList[];
   activeListId: string;
+  /**
+   * Master all-time contacts collection. People stay here after they are
+   * removed from a preset list or a list is deleted. Deduplicated by phone.
+   */
+  directory: Contact[];
   theme: ThemePreference;
   seenSmsTip: boolean;
 }
@@ -75,6 +80,7 @@ export function emptyData(): AppData {
     placeholder: 'name',
     lists: [list],
     activeListId: list.id,
+    directory: [],
     theme: 'dark',
     seenSmsTip: false,
   };

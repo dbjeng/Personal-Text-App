@@ -751,6 +751,23 @@ code {
   -webkit-overflow-scrolling: touch;
 }
 
+.import-sheet {
+  max-height: calc(100dvh - 32px - var(--tabbar-h) - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+}
+
+.sheet-scroll-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.import-sheet .sheet-actions {
+  flex: 0 0 auto;
+}
+
 .list-picker {
   list-style: none;
   margin: 0;
@@ -911,4 +928,59 @@ code {
 .import-tip {
   margin: 0;
   font-size: 0.86rem;
+}
+
+.people-scope .segmented-option {
+  min-height: 48px;
+  padding: 8px 10px;
+  font-size: 0.92rem;
+  cursor: pointer;
+}
+
+.person-select {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  flex: 0 0 auto;
+}
+
+.person-select input {
+  width: 22px;
+  height: 22px;
+  accent-color: var(--accent);
+}
+
+.person-row.is-selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.people-list-selecting {
+  padding-bottom: 84px;
+}
+
+.select-bar {
+  position: sticky;
+  bottom: calc(var(--tabbar-h) + 12px + env(safe-area-inset-bottom));
+  z-index: 15;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--bg-elev) 94%, transparent);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow: var(--shadow);
+}
+
+.select-bar span {
+  flex: 1 1 auto;
+  font-weight: 650;
+}
+
+.select-bar .button {
+  min-height: 44px;
 }
