@@ -1,74 +1,452 @@
 # Text Personal
 
-A phone-installable Progressive Web App for sending personalized text messages one person at a time.
+A phone-installable Progressive Web App for sending personalized text messages **one person at a time**.
 
-You write a message template with a placeholder like `<name>` or `{{name}}`, keep a list of people, and tap **Text** next to each person. That opens your phone’s Messages app with their number and the filled-in message already there. You review it and tap Send yourself. This app never sends SMS on its own, and there is no bulk send.
+You write a message template with a placeholder such as `<name>` or `{{name}}`, keep one or more lists of people, and tap **Text** next to each person. That opens the phone’s native Messages app with their number and the filled-in message already there. You review it and tap Send yourself.
 
-Everything is stored on the device (localStorage). There is no server and no account.
+This README is written so another AI assistant or a new developer can pick up the project with no prior context.
 
-## Run it
+---
+
+## 1. Overview & product philosophy
+
+**What it does.** Text Personal helps one person send the same kind of message to many people, with each person’s name filled in. Typical uses: event follow-ups, volunteer coordination, or reaching a list exported from Airtable or iPhone Contacts.
+
+**Why it is 100% client-only.** There is no backend, no account, and no server-side storage. The production site is static files on GitHub Pages. All app state lives on the device in `localStorage`. That keeps personal contact data on the phone, works offline after the first load, and means there is nothing to host besides the static build.
+
+**Why it uses native `sms:` links.** Tapping **Text** opens a `sms:` URI. The OS Messages app (iMessage / SMS on iPhone, the default SMS app on Android) shows the number and body. The user always reviews the draft and taps Send in that app. Text Personal never talks to an SMS gateway, never auto-sends, and has no bulk-send action. That is intentional: the person sending stays in control of every message.
+
+The UI copy states this on first launch (“this app never sends a text on its own”) and again on the Install tab.
+
+---
+
+## 2. Live site & installing on iPhone
+
+**Live app:** [https://dbjeng.github.io/Personal-Text-App/](https://dbjeng.github.io/Personal-Text-App/)
+
+The site is a GitHub Pages project site, so every asset, the web app manifest, and the service worker live under the `/Personal-Text-App/` path.
+
+### Install on iPhone / iPad
+
+1. Open [https://dbjeng.github.io/Personal-Text-App/](https://dbjeng.github.io/Personal-Text-App/) in **Safari**. The in-app Install tab asks for Safari rather than Chrome or an in-app browser.
+2. Tap **Share** (square with an arrow pointing up).
+3. Scroll and tap **Add to Home Screen**, then **Add**.
+
+The home-screen icon opens the app in standalone mode (`display: standalone` in the generated manifest; `apple-mobile-web-app-capable` in `index.html`). After the first visit, the service worker caches the app shell so it can open offline. Contact data is already on-device in `localStorage`.
+
+### Install on Android
+
+Open the same URL in Chrome. Use the install banner if it appears, or the three-dot menu → **Install app** / **Add to Home screen**. The Install tab in the app repeats these steps and detects whether the current session is already running standalone (`isStandalone()` in `src/lib/platform.ts`).
+
+---
+
+## 3. Tech stack & commands
+
+| Piece | What this repo uses |
+| --- | --- |
+| UI | React 19 (`react`, `react-dom` `^19.3.1`) |
+| Language | TypeScript (`typescript` `~7.0.2`) |
+| Bundler | Vite 8 (`vite` `^8.4.0`) with `@vitejs/plugin-react` |
+| PWA | `vite-plugin-pwa` `^2.0.0` (Workbox). Manifest and service worker are generated at build time. |
+| Lint | oxlint (`npm run lint`) |
+| Tests | Custom Node script via `tsx`: `tests/checks.ts` |
+| Hosting | GitHub Pages, deployed by `.github/workflows/deploy.yml` |
+| CI Node | Node 22 (`actions/setup-node@v4` in the deploy workflow) |
+
+There is no `engines` field in `package.json`. Use a current Node LTS; CI uses 22.
 
 ```bash
-npm install
-npm run dev
+npm install          # or `npm ci` in CI
+npm run dev          # Vite dev server; `server.host: true` so phones on the LAN can open it
+npm run build        # `tsc -b && vite build` → `dist/`
+npm run preview      # production preview at http://localhost:4173/Personal-Text-App/
+npm test             # `npx --yes tsx tests/checks.ts` — exits 1 on any failure
+npm run lint         # oxlint
 ```
 
-The dev server is available on your computer and on the local network (`--host` is already set). Because the production site is hosted under `/Personal-Text-App/`, local preview uses that same base path.
+`package.json` also has `"type": "module"` and `"name": "sms-pwa"`. The product name in the UI, HTML title, and PWA manifest is **Text Personal**.
 
-Production build and preview:
+Local `dev` and `preview` both use Vite `base: '/Personal-Text-App/'`, so paths match production.
 
-```bash
-npm run build
-npm run preview
+---
+
+## 4. Repository map
+
+```
+Personal-Text-App/
+├── .github/workflows/deploy.yml   # Build + deploy dist/ to GitHub Pages
+├── .gitignore
+├── .oxlintrc.json                 # oxlint: react, typescript, oxc
+├── index.html                     # Shell: dark default, PWA meta, %BASE_URL% icons
+├── package.json / package-lock.json
+├── README.md
+├── tsconfig.json                  # Project references
+├── tsconfig.app.json              # src/ (strict unused checks, react-jsx)
+├── tsconfig.node.json             # vite.config.ts
+├── vite.config.ts                 # base path, React, VitePWA manifest + Workbox
+├── public/
+│   ├── favicon.svg
+│   └── icons/
+│       ├── apple-touch-icon.png   # 180×180
+│       ├── icon-180.png
+│       ├── icon-192.png
+│       └── icon-512.png           # also used as maskable in the manifest
+├── scripts/generate-icons.py      # Regenerates the PNGs (needs Pillow)
+├── src/
+│   ├── main.tsx                   # React root
+│   ├── App.tsx                    # Tabs, persistence, theme, list operations
+│   ├── index.css                  # Slate Blue tokens + layout
+│   ├── components/
+│   │   ├── Queue.tsx              # Text tab: queue, sms: link, skip, mark sent
+│   │   ├── Contacts.tsx           # People tab: CRUD, search, CSV/.vcf import, export
+│   │   ├── ImportSheet.tsx        # CSV column-mapping sheet + vCard preview sheet
+│   │   ├── ListSwitcher.tsx       # Create / rename / delete / switch preset lists
+│   │   ├── TemplateEditor.tsx     # Template + placeholder word + live preview
+│   │   ├── InstallHelp.tsx        # Install steps, sending explanation, theme switcher
+│   │   └── Icons.tsx              # Inline SVG tab and button icons
+│   └── lib/
+│       ├── types.ts               # AppData, Contact, PresetList, storage keys, defaults
+│       ├── storage.ts             # load/save, v2 parse, v1→v2 migration
+│       ├── lists.ts               # List CRUD and per-list contact updates
+│       ├── template.ts            # Placeholder replacement
+│       ├── sms.ts                 # Phone normalize/display + sms: URI builder
+│       ├── csv.ts                 # CSV parse, column detect, mapping, export
+│       ├── vcard.ts               # vCard 2.1 / 3.0 / 4.0 parser
+│       ├── platform.ts            # isIOS / isAndroid / isStandalone
+│       └── format.ts              # Initials and avatar color
+└── tests/checks.ts                # Assertion suite (lists, migration, CSV, SMS, vCard)
 ```
 
-Preview serves the production app at http://localhost:4173/Personal-Text-App/.
+There is **no** checked-in `manifest.webmanifest` or `sw.js`. `vite-plugin-pwa` emits `dist/manifest.webmanifest`, `dist/sw.js`, `dist/registerSW.js`, and the Workbox runtime during `npm run build`. `registerSW.js` registers `/Personal-Text-App/sw.js` with scope `/Personal-Text-App/`.
 
-## GitHub Pages
+---
 
-The live app is published at https://dbjeng.github.io/Personal-Text-App/.
+## 5. Architecture & core features
 
-Pushes to `main` (and manual `workflow_dispatch` runs) build with `npm ci` and `npm run build`, then deploy `dist/` through the GitHub Actions workflow in `.github/workflows/deploy.yml`.
+### UI shell
 
-In the repository, open **Settings → Pages** and set **Source** to **GitHub Actions** so that workflow can publish the site.
+`src/App.tsx` owns `AppData` in React state. On every change it calls `saveData(data)`. Four tabs:
 
-## Using it on a phone
+| Tab label | Internal id | Component | Role |
+| --- | --- | --- | --- |
+| **Text** | `queue` | `Queue` | Current person, preview, Text / Skip / Mark as sent |
+| **People** | `people` | `Contacts` | Add/edit/delete, search, import, export |
+| **Template** | `template` | `TemplateEditor` | Shared message and placeholder word |
+| **Install** | `install` | `InstallHelp` | Home-screen instructions + Light / Dark / System |
 
-Open https://dbjeng.github.io/Personal-Text-App/ on your phone, then add it to your home screen:
+The Text tab badge shows how many people in the **active list** are not yet marked sent (`pendingCount`). Layout is a phone-width column (`.shell { max-width: 430px }`) with a fixed bottom tab bar and safe-area padding.
 
-- **iPhone:** Safari → Share → Add to Home Screen.
-- **Android:** Chrome install prompt, or the menu → Install app / Add to Home screen.
+### Data model & `localStorage` schema
 
-## Features
+Defined in `src/lib/types.ts`. Persisted by `src/lib/storage.ts`.
 
-- Template editor with a live preview. Default placeholder is `<name>`; `{{name}}` also works; matching is case-insensitive. You can change the placeholder word.
-- Add, edit, and delete people (name, phone, optional notes).
-- CSV import with `name` and `phone` columns (a header row is detected). Export is also available.
-- Per-person Text button using the correct `sms:` URI for iOS (`sms:NUMBER&body=...`) and Android (`sms:NUMBER?body=...`).
-- Mark people as sent or not yet, go through the list one at a time, and reset sent marks.
-- Offline-capable service worker, web app manifest, and home-screen icons.
+| Key | Constant | Role |
+| --- | --- | --- |
+| `text-personal:v2` | `STORAGE_KEY` | Current payload |
+| `text-personal:v1` | `LEGACY_STORAGE_KEY` | Legacy single-list payload. Left in place after migration as a backup. |
+
+**`Contact`**
+
+```ts
+{
+  id: string;
+  name: string;
+  phone: string;
+  notes: string;
+  messaged: boolean;
+  messagedAt: number | null;  // Date.now() when marked sent
+}
+```
+
+**`PresetList`**
+
+```ts
+{
+  id: string;
+  name: string;
+  contacts: Contact[];
+  createdAt: number;
+}
+```
+
+**`AppData` (v2)**
+
+```ts
+{
+  version: 2;
+  template: string;           // shared across all lists
+  placeholder: string;        // default "name"
+  lists: PresetList[];
+  activeListId: string;
+  theme: 'system' | 'light' | 'dark';  // new installs default to 'dark'
+  seenSmsTip: boolean;
+}
+```
+
+**Defaults** (`emptyData()`): one list named `"My list"` (`DEFAULT_LIST_NAME`), template:
+
+```
+Hi <name>,
+
+I wanted to reach out personally.
+```
+
+placeholder `"name"`, theme `"dark"`, `seenSmsTip: false`.
+
+**Load order** (`resolveStoredData` / `loadData`):
+
+1. If `text-personal:v2` parses as an object with a `lists` array → use it (`parseV2`). Invalid `activeListId` falls back to the first list. Empty `lists` becomes a fresh `"My list"`.
+2. Else if `text-personal:v1` parses → `migrateV1`: wrap `contacts` in one list named `"My list"`, copy `template`, `placeholder`, `theme`, `seenSmsTip`. Persist the v2 copy. **Do not delete** the v1 key.
+3. Else start from `emptyData()`.
+
+Corrupt JSON is treated as missing. If `localStorage` throws (quota, private mode), the app keeps running in memory.
+
+**v1 shape** (legacy): `{ template, placeholder, theme, seenSmsTip, contacts: Contact[] }` — no `version`, no `lists`.
+
+`parseV2` / `asContact` drop contacts that have neither name nor phone. Theme values other than `light` / `dark` / `system` become `dark`.
+
+### Template & placeholder engine
+
+`src/lib/template.ts` → `personalize(template, name, placeholder = 'name')`.
+
+- Replaces both `<placeholder>` and `{{placeholder}}`.
+- Matching is **case-insensitive** (`gi`).
+- Optional whitespace inside the delimiters is allowed: `< name >`, `{{ NAME }}`.
+- The placeholder word is regex-escaped. Empty/whitespace placeholder falls back to `name`.
+- The Template tab lets the user change the placeholder word (stored as `AppData.placeholder`).
+- Live preview uses the first pending named contact, else the first contact, else `"Alex"`.
+
+Example: template `Hi <NAME> and {{name}}` with name `Maya` becomes `Hi Maya and Maya`.
+
+### SMS link & queue workflow
+
+**Phone normalization** (`src/lib/sms.ts` → `normalizePhone`):
+
+- Trim; keep a leading `+` for international numbers.
+- A leading `00` is treated as the international prefix and converted to `+`.
+- All other non-digits are stripped.
+- Display formatting (`formatPhoneDisplay`): 10-digit → `(415) 555-0142`; 11-digit starting with `1` → `+1 (415) 555-0142`; otherwise the normalized form.
+
+**URI builder** (`buildSmsHref(phone, body, ios)`):
+
+| Platform | Detection (`src/lib/platform.ts`) | URI |
+| --- | --- | --- |
+| iOS / iPadOS | UA `iPad\|iPhone\|iPod`, or `MacIntel` with `maxTouchPoints > 1` | `sms:NUMBER&body=ENCODED` |
+| Android and others | everything else | `sms:NUMBER?body=ENCODED` |
+
+iOS historically wants `&body=` (no `?`). Android wants `?body=`. Body is `encodeURIComponent`’d. Tests lock these two forms.
+
+**Queue** (`src/components/Queue.tsx`):
+
+1. Pending people are those with `messaged === false`, in list order.
+2. The focus card shows the current pending person (or a chosen “Up next” person via `focusId`).
+3. **Text {name}** is an `<a href={smsHref}>`. Clicking it sets `awaitingId` so that when the user returns, a sheet asks **“Did you send the text to {name}?”** with **Not yet** / **Mark as sent**.
+4. **Skip for now** rotates to the next pending person without changing sent flags (only shown when more than one person is pending).
+5. **Mark as sent** sets `messaged: true` and `messagedAt: Date.now()` without opening Messages.
+6. Sent people can be flipped back with **Not yet**. **Reset all sent marks** / **Mark everyone as not yet** requires a confirm step.
+7. People without a phone cannot be texted; the primary button is disabled (“Add a phone number to text”).
+
+The first-run SMS tip is dismissed by setting `seenSmsTip: true`.
+
+### Preset lists
+
+`src/lib/lists.ts` + `ListSwitcher` on the Text and People tabs.
+
+- **Create** — new empty list, becomes active.
+- **Rename** — trims; blank names are ignored.
+- **Delete** — empty lists delete immediately; lists with people ask for confirmation. Deleting the last list creates a fresh empty `"My list"`. Deleting the active list activates a neighbour.
+- **Switch** — only `activeListId` changes. Each list keeps its own contacts and sent/unsent progress.
+- The **template and placeholder are shared** across lists.
+- Import can create a new list (default name = filename without extension, uniquified with `uniqueListName` → `"Name (2)"`, …) or append to the current list.
+- Duplicate list names are allowed; ids distinguish them.
+
+### Imports (Airtable CSV & iPhone `.vcf`)
+
+People tab → **Import CSV / .vcf**. File input accepts `.csv,.vcf,.vcard,text/csv,text/vcard,text/x-vcard`. Detection: filename `/\.(vcf|vcard)$/i`, MIME containing `vcard`, or `looksLikeVCard` (`BEGIN:VCARD` in the first 2000 characters). Files are read as text in the browser (`FileReader`); nothing is uploaded.
+
+#### CSV (`src/lib/csv.ts` + `ImportSheet`)
+
+1. Strip BOM, detect delimiter from the first non-empty line (`,` / `;` / tab, ignoring quoted sections).
+2. Parse quoted fields, `""` escapes, CRLF.
+3. Treat the first row as a header unless it looks like data (phone-like cell and no known header names).
+4. **Auto-detect mapping** (`detectMapping`):
+   - Phone: header score — mobile/cell/cellphone/sms/text = 5, phone/telephone/tel/whatsapp = 4, number/phone number/contact number = 3. Headers about type/carrier/opt/consent/verified/status/country code score 0. Tie-break by how phone-like the values are (`looksLikePhone`: 7–15 digits, no letters except a trailing extension, not an ISO date). If the header match is weak (`bestRatio < 0.3`) or missing, sniff columns whose values are ≥ 60% phone-like.
+   - Name: prefer a full-name header (`name`, `full name`, `contact name`, …) when that column has values **or** there is no first-name column. Otherwise use First + Last (`first name` / `firstname` / `given name` / … and `last name` / `surname` / …). If no header match, sniff the first non-phone column whose values look like names.
+   - Notes: `note(s)`, `comment(s)`, `memo`, `remark(s)`.
+5. **Import Preview sheet** lets the user override name mode (one column vs first + last), phone column, optional notes column, and destination (new list vs current list). Preview shows the first three mapped people.
+6. **Rows without a phone are skipped.** Extra columns (Airtable Record ID, Email, Status, City, Tags, …) are ignored; the sheet reports how many columns were ignored.
+7. Phones are stored **as written** in the file; normalization happens later when building the `sms:` link.
+
+Export writes `name,phone,notes` CSV named after the current list.
+
+#### iPhone `.vcf` (`src/lib/vcard.ts` + `VcardImportSheet`)
+
+In-app hint: Contacts → Lists → touch and hold a list → Export → Save to Files, then pick the `.vcf`.
+
+Parser supports vCard **2.1, 3.0, and 4.0**:
+
+- Unfold folded lines (newline + space/tab).
+- Quoted-printable (`ENCODING=QUOTED-PRINTABLE` or bare `QUOTED-PRINTABLE`), including `=` soft line breaks; UTF-8 decode with Latin-1 fallback.
+- Apple grouped properties: `item1.TEL` plus `item1.X-ABLabel` (`_$!<Mobile>!$_` wrappers stripped).
+- vCard 4 `tel:` URIs and percent-encoding.
+- Escapes: `\n`, `\,`, `\;`, `\\`.
+- Name: `FN`, else structured `N` (prefix given additional family suffix), else `ORG`.
+- Notes from `NOTE`.
+- **Phone-type priority** (`scorePhone`): `iphone` 50, `cell`/`mobile` 40, unlabeled 10, `home`/`work` 5, `fax` 0. `pref` adds 5. Non-fax numbers are preferred; a fax-only contact is still imported. Numbers need at least 3 digits.
+- Contacts with no usable phone are skipped and counted in the preview.
+
+The vCard preview sheet has no column mapping (vCards are already structured). Destination is the same: new list or current list.
+
+### Theming (Slate Blue)
+
+Dark mode is the default for new users (`emptyData().theme === 'dark'`, `index.html` has `data-theme="dark"` and `theme-color` `#0b0f17`). The Install tab Appearance control offers **System**, **Light**, and **Dark**. Preference is stored on `AppData.theme`.
+
+`applyTheme` in `App.tsx` sets `document.documentElement` `data-theme` and updates every `meta[name="theme-color"]`:
+
+- Dark resolved: `#0b0f17`
+- Light resolved: `#f4f7fb`
+
+When theme is `system`, a `prefers-color-scheme` listener re-applies colors.
+
+CSS custom properties in `src/index.css`:
+
+**Shared (`:root` defaults = dark)**
+
+| Variable | Value |
+| --- | --- |
+| `--bg` | `#0b0f17` |
+| `--bg-elev` | `#151c28` |
+| `--ink` | `#f1f5f9` |
+| `--ink-soft` | `#94a3b8` |
+| `--line` | `#263244` |
+| `--accent` | `#3b82f6` |
+| `--accent-ink` | `#ffffff` |
+| `--accent-soft` | `#172554` |
+| `--danger` | `#fca5a5` |
+| `--danger-soft` | `#3f1d24` |
+| `--sent` | `#60a5fa` |
+| `--sent-soft` | `#172554` |
+| `--warn` | `#fdba74` |
+| `--shadow` | `0 12px 32px rgba(0, 0, 0, 0.4)` |
+| `--radius` | `18px` |
+| `--tabbar-h` | `64px` |
+| `--font` | `"SF Pro Text", "Segoe UI", system-ui, -apple-system, sans-serif` |
+
+**Light** (`:root[data-theme="light"]`, and `:root[data-theme="system"]` under `prefers-color-scheme: light`)
+
+| Variable | Value |
+| --- | --- |
+| `--bg` | `#f4f7fb` |
+| `--bg-elev` | `#ffffff` |
+| `--ink` | `#0f172a` |
+| `--ink-soft` | `#475569` |
+| `--line` | `#dbe3ee` |
+| `--accent` | `#2563eb` |
+| `--accent-ink` | `#ffffff` |
+| `--accent-soft` | `#dbeafe` |
+| `--danger` | `#b42318` |
+| `--danger-soft` | `#fde8e6` |
+| `--sent` | `#047857` |
+| `--sent-soft` | `#d1fae5` |
+| `--warn` | `#9a3412` |
+| `--shadow` | `0 12px 32px rgba(15, 23, 42, 0.08)` |
+
+`:root[data-theme="dark"]` repeats the dark palette. `--radius`, `--tabbar-h`, and `--font` stay the same in both themes.
+
+**PWA chrome**
+
+- Manifest (`vite.config.ts`): `theme_color` and `background_color` `#0b0f17`, `display: standalone`, `orientation: portrait`, `start_url` and `scope` `/Personal-Text-App/`.
+- Icons: slate `#0b0f17` background, light bubble, blue bars. Regenerated with `python3 scripts/generate-icons.py` (Pillow). Favicon is `public/favicon.svg`.
+- Runtime `theme-color` follows the resolved light/dark theme as above. The static HTML/manifest colors stay on the dark default.
+
+---
+
+## 6. GitHub Pages deployment
+
+### Base path `/Personal-Text-App/`
+
+This is a **project** Pages site (`https://dbjeng.github.io/Personal-Text-App/`), so the app is not served from `/`. The same prefix must stay aligned in every place that emits a URL:
+
+| Location | What must use `/Personal-Text-App/` |
+| --- | --- |
+| `vite.config.ts` | `const base = '/Personal-Text-App/'` and Vite `base` |
+| `vite.config.ts` manifest | `start_url: base`, `scope: base`, icon `src: \`${base}icons/...\`` |
+| `vite.config.ts` Workbox | `navigateFallback: \`${base}index.html\`` |
+| `index.html` | Icon links use `%BASE_URL%icons/...` (Vite substitutes `base`) |
+| Generated `dist/manifest.webmanifest` | `start_url`, `scope`, icon paths |
+| Generated `dist/registerSW.js` | Registers `/Personal-Text-App/sw.js` with scope `/Personal-Text-App/` |
+| Generated `dist/sw.js` | Navigation fallback is `/Personal-Text-App/index.html` |
+
+If the repo is renamed, update `base` in `vite.config.ts` and re-check the built `dist/index.html` and `dist/manifest.webmanifest`. `index.html` icon hrefs follow `%BASE_URL%` automatically.
+
+### Workflow: `.github/workflows/deploy.yml`
+
+On **push to `main`** and on **`workflow_dispatch`**:
+
+1. **build** job (`ubuntu-latest`): checkout → Node 22 with npm cache → `npm ci` → `npm run build` → `actions/configure-pages@v5` → upload `dist/` with `actions/upload-pages-artifact@v3`.
+2. **deploy** job: `actions/deploy-pages@v4` into the `github-pages` environment.
+
+Permissions: `contents: read`, `pages: write`, `id-token: write`. Concurrency group `pages` with `cancel-in-progress: false`.
+
+The workflow does **not** run `npm test`. Run tests locally (or add a CI job) before merging.
+
+### Required repo setting: Source = GitHub Actions
+
+GitHub Pages can publish from a branch, from `/docs`, or from a GitHub Actions artifact. This project uses the Actions path (`upload-pages-artifact` + `deploy-pages`).
+
+**What “Source: GitHub Actions” means:** In the repository, open **Settings → Pages**. Under **Build and deployment**, set **Source** to **GitHub Actions**. That tells GitHub to publish the artifact uploaded by the deploy workflow.
+
+Without that setting, the workflow can still run, but Pages will not serve the uploaded `dist/` artifact. After the setting is saved, a successful run of **Deploy to GitHub Pages** publishes [https://dbjeng.github.io/Personal-Text-App/](https://dbjeng.github.io/Personal-Text-App/).
+
+To redeploy without a new commit: **Actions → Deploy to GitHub Pages → Run workflow**.
+
+---
+
+## 7. AI handoff notes & conventions
+
+Guardrails for the next assistant or contributor:
+
+1. **`localStorage` compatibility.** Current key is `text-personal:v2`. Legacy `text-personal:v1` must still migrate, and the v1 key should stay as a backup unless the user asks to remove it. If you change the schema, bump the version, add a migration, keep reading older keys, and extend `tests/checks.ts`. Do not silently drop lists, sent flags, template, or theme.
+
+2. **Keep `/Personal-Text-App/` aligned.** Vite `base`, manifest `start_url` / `scope` / icons, Workbox `navigateFallback`, and HTML `%BASE_URL%` icon links must agree. After path changes, inspect `dist/index.html` and `dist/manifest.webmanifest`.
+
+3. **Preserve iOS Safari standalone PWA ergonomics.** Keep `viewport-fit=cover`, safe-area padding, `apple-mobile-web-app-*` meta tags, apple-touch-icon, and the 430px phone column. Test Add to Home Screen in Safari, not only desktop Chrome.
+
+4. **Preserve `sms:` behavior.** iOS: `sms:NUMBER&body=...`. Android/others: `sms:NUMBER?body=...`. Keep `isIOS()` iPadOS detection. The Text control must remain a real link the OS can open. Keep the return-to-app “Did you send…?” confirmation. Do not mark someone sent solely because the link was tapped.
+
+5. **Stay client-only unless asked.** Do not add a backend, accounts, analytics/telemetry, or an SMS gateway / auto-send / bulk-send path unless the user explicitly requests it. Contact data stays in `localStorage`.
+
+6. **Imports.** Keep CSV column auto-detect + preview overrides, skip rows/contacts without phones, and vCard handling for folded lines, quoted-printable, Apple `itemN.TEL` / `X-ABLabel`, and phone-type priority. Do not require a rigid `name,phone` header.
+
+7. **Theme.** New users default to dark Slate Blue. Keep the Install-tab System / Light / Dark control and `theme-color` sync. If you change palette tokens, update `src/index.css`, `index.html` theme-color, the VitePWA manifest colors, and the icon generator together.
+
+8. **Verify every change.** Always run:
+
+   ```bash
+   npm test
+   npm run build
+   ```
+
+   `npm run build` typechecks (`tsc -b`) and produces the Pages artifact. Also run `npm run lint` when touching TS/TSX. There is no automated UI test suite; click through Text / People / Template / Install, list switching, CSV and `.vcf` import preview, and theme switching when those areas change.
+
+9. **Do not commit** `node_modules/`, `dist/`, or secrets. The app has no API keys.
+
+10. **Product copy.** The app name in the UI is **Text Personal**. The GitHub repo is **Personal-Text-App**. Keep the “you send it yourself” messaging on the Text tip, Template lede, and Install tab.
+
+---
+
+## Tests
+
+`tests/checks.ts` is a single script of named assertions (lists, v1→v2 migration, Airtable-style CSV, SMS URIs, vCard). `npm test` currently reports `107 passed, 0 failed` and exits non-zero on failure.
+
+Coverage includes: per-list progress, last-list delete, migration preference of v2 over v1, corrupt storage fallback, Airtable extra-column ignore and blank-phone skip, mobile-over-home phone headers, semicolon CSV, iOS vs Android `sms:` strings, Apple vCard mobile/iPhone preference, folded lines, quoted-printable, and vCard 4 `tel:` URIs.
+
+---
 
 ## Icons
-
-App icons in `public/icons/` can be regenerated with:
 
 ```bash
 python3 scripts/generate-icons.py
 ```
 
-
-## Preset lists
-
-You can keep several named lists of people (for example different Airtable views). Switch, create, rename, and delete lists from the list button on the Text and People tabs. Each list keeps its own people and sent/unsent progress. The message template is shared across lists.
-
-Existing data saved under `text-personal:v1` is migrated into a default list named "My list" and stored under `text-personal:v2`. The old v1 entry is left in place as a backup.
-
-## Airtable CSV import
-
-Export a view from Airtable as CSV, then use Import CSV on the People tab. A preview lets you confirm the name column (or First Name + Last Name), the phone column, and an optional notes column. Other columns are ignored. Rows without a phone number are skipped. You can create a new preset list (named after the file) or add the people to the current list.
-
-## Tests
-
-```bash
-npm test
-```
+Writes `public/icons/icon-180.png`, `apple-touch-icon.png`, `icon-192.png`, and `icon-512.png`.
