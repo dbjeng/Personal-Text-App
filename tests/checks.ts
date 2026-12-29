@@ -1753,7 +1753,56 @@ function eq(name: string, actual: unknown, expected: unknown) {
   eq(
     'nickname and first_name can both appear',
     personalize('Hey <nickname> (<first_name>)', 'Sarah Chen', 'name', 'Sare'),
-    'Hey Sare (Sarah)',
+    'Hey Sare (Sare)',
+  );
+  eq(
+    'full-name placeholder uses nickname when present',
+    personalize('Hi <name>!', 'Sarah Chen', 'name', 'Sare'),
+    'Hi Sare!',
+  );
+  eq(
+    '{{name}} uses nickname when present',
+    personalize('Hi {{name}}!', 'Sarah Chen', 'name', 'Sare'),
+    'Hi Sare!',
+  );
+  eq(
+    'custom placeholder uses nickname when present',
+    personalize('Hi <friend>!', 'Sarah Chen', 'friend', 'Sare'),
+    'Hi Sare!',
+  );
+  eq(
+    'full-name placeholder falls back to stored name',
+    personalize('Hi <name>!', 'Sarah Chen'),
+    'Hi Sarah Chen!',
+  );
+  eq(
+    'first-name placeholder uses nickname when present',
+    personalize('Hey <first_name>!', 'Sarah Chen', 'name', 'Sare'),
+    'Hey Sare!',
+  );
+  eq(
+    '{{first_name}} uses nickname when present',
+    personalize('Hey {{first_name}}!', 'Sarah Chen', 'name', 'Sare'),
+    'Hey Sare!',
+  );
+  eq(
+    'first-name placeholder falls back to extracted first name',
+    personalize('Hey <first_name>!', 'Sarah Chen'),
+    'Hey Sarah!',
+  );
+  eq(
+    'whitespace nickname does not replace the stored name',
+    personalize('Hi <name> / <first_name>', 'Sarah Chen', 'name', '   '),
+    'Hi Sarah Chen / Sarah',
+  );
+  eq(
+    'messageForContact fills nickname into the shared template',
+    messageForContact(
+      newContact({ name: 'Sarah Chen', phone: '4155550142', nickname: 'Sare' }),
+      'Hi <name>, from <first_name>.',
+      'name',
+    ),
+    'Hi Sare, from Sare.',
   );
   check('detects <nickname> as personalized', templateHasPlaceholder('Hey <nickname>!'));
   check('detects {{nickname}} as personalized', templateHasPlaceholder('Hey {{nickname}}!'));
@@ -1830,17 +1879,31 @@ function eq(name: string, actual: unknown, expected: unknown) {
 
   const templateMarkup = renderToStaticMarkup(
     createElement(TemplateEditor, {
-      template: 'Hey <nickname>!',
+      template: 'Hey <first_name>!',
       placeholder: 'name',
-      previewName: 'Maya Lin',
-      previewNickname: '',
+      previewName: 'Sarah Chen',
+      previewNickname: 'Sare',
       onTemplateChange: () => {},
       onPlaceholderChange: () => {},
     }),
   );
-  check('template tab offers + <nickname> chip', templateMarkup.includes('+ &lt;nickname&gt;') || templateMarkup.includes('+ <nickname>'));
-  check('template tab preview falls back to first name', templateMarkup.includes('Hey Maya!'));
-  check('template tab notes nickname fallback', templateMarkup.includes('falls back to the first name'));
+  check(
+    'template tab keeps + <first_name> chip',
+    templateMarkup.includes('+ &lt;first_name&gt;') || templateMarkup.includes('+ <first_name>'),
+  );
+  check(
+    'template tab keeps + <name> chip',
+    templateMarkup.includes('+ &lt;name&gt;') || templateMarkup.includes('+ <name>'),
+  );
+  check(
+    'template tab does not offer a + <nickname> chip',
+    !templateMarkup.includes('+ &lt;nickname&gt;') && !templateMarkup.includes('+ <nickname>'),
+  );
+  check('template tab preview fills nickname automatically', templateMarkup.includes('Hey Sare!'));
+  check(
+    'template tab notes automatic nickname fill-in',
+    templateMarkup.includes('If a person has a nickname, it fills in automatically.'),
+  );
 }
 
 console.log(`${passed} passed, ${failures.length} failed`);

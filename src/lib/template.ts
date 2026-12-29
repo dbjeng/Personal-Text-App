@@ -75,6 +75,12 @@ export function nicknameOrFirstName(name: string, nickname?: string): string {
   return nick || extractFirstName(name);
 }
 
+/** Nickname if present, otherwise the stored full name. */
+export function nicknameOrFullName(name: string, nickname?: string): string {
+  const nick = nickname?.trim() ?? '';
+  return nick || name;
+}
+
 function tokenSource(token: string): string {
   return escapeRegExp(token.trim()).replace(/ /g, '\\s+');
 }
@@ -116,12 +122,11 @@ export function templateHasPlaceholder(
 
 /**
  * Fill a message template with a person's name.
- * Replaces nickname tokens (`<nickname>` / `{{nickname}}`) with the trimmed
- * nickname, or the extracted first name when nickname is empty. Then replaces
- * first-name tokens (`<first_name>`, `<first name>`, `<firstname>`, and the
- * `{{...}}` forms) with the extracted first name, then replaces both
- * `<placeholder>` and `{{placeholder}}` with the full name. Matching is
- * case-insensitive and allows optional whitespace inside the delimiters.
+ * When a nickname is present, full-name placeholders (`<name>` / custom word),
+ * first-name tokens, and `<nickname>` aliases all use that trimmed nickname.
+ * Otherwise full-name placeholders use the stored name, and first-name /
+ * nickname tokens use `extractFirstName(name)`. Matching is case-insensitive
+ * and allows optional whitespace inside the delimiters.
  */
 export function personalize(
   template: string,
@@ -129,15 +134,15 @@ export function personalize(
   placeholder = 'name',
   nickname = '',
 ): string {
-  const firstName = extractFirstName(name);
   const greeting = nicknameOrFirstName(name, nickname);
+  const displayName = nicknameOrFullName(name, nickname);
   let result = template;
   for (const token of NICKNAME_PLACEHOLDERS) {
     result = replaceTokens(result, token, greeting);
   }
   for (const token of FIRST_NAME_PLACEHOLDERS) {
-    result = replaceTokens(result, token, firstName);
+    result = replaceTokens(result, token, greeting);
   }
   const fullNameToken = placeholder.trim() || 'name';
-  return replaceTokens(result, fullNameToken, name);
+  return replaceTokens(result, fullNameToken, displayName);
 }
