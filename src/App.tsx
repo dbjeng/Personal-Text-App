@@ -31,7 +31,14 @@ import {
 import { resetContactMessage, setContactMessage } from './lib/message';
 import { loadData, saveData } from './lib/storage';
 import { templatePreviewName } from './lib/template';
-import { activeList, newContact, type AppData, type Contact, type ThemePreference } from './lib/types';
+import {
+  activeList,
+  newContact,
+  type AppData,
+  type Contact,
+  type SendMode,
+  type ThemePreference,
+} from './lib/types';
 
 type Tab = 'queue' | 'people' | 'template' | 'install';
 
@@ -231,6 +238,8 @@ export default function App() {
             template={data.template}
             placeholder={data.placeholder}
             seenSmsTip={data.seenSmsTip}
+            sendMode={data.sendMode}
+            shortcutName={data.shortcutName}
             onDismissTip={() => update({ seenSmsTip: true })}
             onMarkMessaged={markMessaged}
             onResetAll={resetAll}
@@ -270,7 +279,11 @@ export default function App() {
         {tab === 'install' ? (
           <InstallHelp
             theme={data.theme}
+            sendMode={data.sendMode}
+            shortcutName={data.shortcutName}
             onThemeChange={(theme) => update({ theme })}
+            onSendModeChange={(sendMode: SendMode) => update({ sendMode })}
+            onShortcutNameChange={(shortcutName) => update({ shortcutName })}
           />
         ) : null}
       </main>

@@ -1,3 +1,7 @@
+import { DEFAULT_SHORTCUT_NAME } from './types';
+
+export { DEFAULT_SHORTCUT_NAME };
+
 /**
  * Normalize a phone number for an sms: URI.
  * Keeps a leading + for international numbers. A leading 00 is treated
@@ -54,4 +58,22 @@ export function buildSmsHref(phone: string, body: string, ios: boolean): string 
   const number = normalizePhone(phone);
   const encoded = encodeURIComponent(body);
   return ios ? `sms:${number}&body=${encoded}` : `sms:${number}?body=${encoded}`;
+}
+
+/** Use the saved Shortcut name, or the default when it is blank. */
+export function resolveShortcutName(shortcutName: string): string {
+  return shortcutName.trim() || DEFAULT_SHORTCUT_NAME;
+}
+
+/**
+ * Build an Apple Shortcuts URL that runs a named shortcut with a JSON
+ * payload `{ phone, body }` as text input. Phone numbers are normalized
+ * so international `+` prefixes survive encoding.
+ *
+ * Blank or whitespace-only shortcut names fall back to `Text Personal Send`.
+ */
+export function buildShortcutUrl(shortcutName: string, phone: string, body: string): string {
+  const name = resolveShortcutName(shortcutName);
+  const payload = JSON.stringify({ phone: normalizePhone(phone), body });
+  return `shortcuts://run-shortcut?name=${encodeURIComponent(name)}&input=text&text=${encodeURIComponent(payload)}`;
 }

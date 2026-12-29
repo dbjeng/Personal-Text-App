@@ -2,8 +2,8 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { avatarColor, initials } from '../lib/format';
 import { hasCustomMessage, messageForContact } from '../lib/message';
 import { isIOS } from '../lib/platform';
-import { buildSmsHref, formatPhoneDisplay } from '../lib/sms';
-import type { Contact } from '../lib/types';
+import { buildShortcutUrl, buildSmsHref, formatPhoneDisplay, resolveShortcutName } from '../lib/sms';
+import type { Contact, SendMode } from '../lib/types';
 
 type Props = {
   contacts: Contact[];
@@ -13,6 +13,8 @@ type Props = {
   template: string;
   placeholder: string;
   seenSmsTip: boolean;
+  sendMode: SendMode;
+  shortcutName: string;
   onDismissTip: () => void;
   onMarkMessaged: (id: string, messaged: boolean) => void;
   onResetAll: () => void;
@@ -32,6 +34,8 @@ export function Queue({
   template,
   placeholder,
   seenSmsTip,
+  sendMode,
+  shortcutName,
   onDismissTip,
   onMarkMessaged,
   onResetAll,
@@ -67,8 +71,14 @@ export function Queue({
   const message = current ? messageForContact(current, template, placeholder) : '';
   const customized = Boolean(current && hasCustomMessage(current));
   const canText = Boolean(current && current.phone.trim());
-  const smsHref =
-    current && canText ? buildSmsHref(current.phone, message, ios) : undefined;
+  const shortcutMode = sendMode === 'shortcut';
+  const activeShortcutName = resolveShortcutName(shortcutName);
+  const sendHref =
+    current && canText
+      ? shortcutMode
+        ? buildShortcutUrl(shortcutName, current.phone, message)
+        : buildSmsHref(current.phone, message, ios)
+      : undefined;
 
   useEffect(() => {
     const el = messageRef.current;
@@ -113,8 +123,9 @@ export function Queue({
       {!seenSmsTip ? (
         <div className="banner">
           <p>
-            Tapping Text opens your Messages app with the personalized note already
-            filled in. You send it yourself — this app never sends a text on its own.
+            {shortcutMode
+              ? 'Tapping Text runs your Apple Shortcut with this person’s number and message. Confirm here after you return so you can move to the next person.'
+              : 'Tapping Text opens your Messages app with the personalized note already filled in. You send it yourself — this app never sends a text on its own.'}
           </p>
           <button type="button" className="text-button" onClick={onDismissTip}>
             Got it
@@ -225,8 +236,8 @@ export function Queue({
             />
           </div>
 
-          {smsHref ? (
-            <a className="button button-primary button-xl" href={smsHref} onClick={onTextClick}>
+          {sendHref ? (
+            <a className="button button-primary button-xl" href={sendHref} onClick={onTextClick}>
               Text {current.name || 'this person'}
             </a>
           ) : (
@@ -234,6 +245,9 @@ export function Queue({
               Add a phone number to text
             </button>
           )}
+          {shortcutMode ? (
+            <p className="send-mode-hint">Sending via Shortcut: {activeShortcutName}</p>
+          ) : null}
 
           <div className="toolbar">
             {pending.length > 1 ? (
