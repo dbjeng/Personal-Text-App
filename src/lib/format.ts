@@ -9,6 +9,13 @@ export function initials(name: string): string {
 
 const AVATAR_HUES = [160, 18, 200, 32, 280, 145, 350, 220];
 
+/** Compact one-line preview of a personalized message. */
+export function messageSnippet(text: string, max = 88): string {
+  const compact = text.replace(/\s+/g, ' ').trim();
+  if (compact.length <= max) return compact;
+  return `${compact.slice(0, Math.max(1, max - 1))}…`;
+}
+
 export function avatarColor(seed: string): string {
   let hash = 0;
   for (let i = 0; i < seed.length; i++) {

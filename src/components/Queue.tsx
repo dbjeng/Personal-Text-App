@@ -1,13 +1,20 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { avatarColor, initials } from '../lib/format';
+import { avatarColor, initials, messageSnippet } from '../lib/format';
 import { hasCustomMessage, messageForContact } from '../lib/message';
 import { isIOS } from '../lib/platform';
-import { buildShortcutUrl, buildSmsHref, formatPhoneDisplay, resolveShortcutName } from '../lib/sms';
+import {
+  buildShortcutBatchUrl,
+  buildSmsHref,
+  formatPhoneDisplay,
+  resolveShortcutName,
+  type ShortcutBatchMessage,
+} from '../lib/sms';
 import type { Contact, SendMode } from '../lib/types';
 
 type Props = {
   contacts: Contact[];
   excludedIds: string[];
+  queuedIds: string[];
   listName: string;
   listSwitcher: ReactNode;
   template: string;
@@ -20,15 +27,38 @@ type Props = {
   onResetAll: () => void;
   onExclude: (id: string) => void;
   onRestore: (id: string) => void;
+  onQueue: (id: string) => void;
+  onUnqueue: (id: string) => void;
+  onMarkQueuedSent: () => void;
   onCustomMessageChange: (id: string, message: string) => void;
   onResetCustomMessage: (id: string) => void;
   onAddPeople: () => void;
   onEditTemplate: () => void;
 };
 
+function batchMessagesFor(
+  contacts: Contact[],
+  queuedIds: string[],
+  template: string,
+  placeholder: string,
+): ShortcutBatchMessage[] {
+  const byId = new Map(contacts.map((contact) => [contact.id, contact]));
+  const messages: ShortcutBatchMessage[] = [];
+  for (const id of queuedIds) {
+    const contact = byId.get(id);
+    if (!contact || !contact.phone.trim()) continue;
+    messages.push({
+      phone: contact.phone,
+      body: messageForContact(contact, template, placeholder),
+    });
+  }
+  return messages;
+}
+
 export function Queue({
   contacts,
   excludedIds,
+  queuedIds,
   listName,
   listSwitcher,
   template,
@@ -41,6 +71,9 @@ export function Queue({
   onResetAll,
   onExclude,
   onRestore,
+  onQueue,
+  onUnqueue,
+  onMarkQueuedSent,
   onCustomMessageChange,
   onResetCustomMessage,
   onAddPeople,
@@ -48,14 +81,28 @@ export function Queue({
 }: Props) {
   const ios = useMemo(() => isIOS(), []);
   const excluded = useMemo(() => new Set(excludedIds ?? []), [excludedIds]);
-  const pending = contacts.filter((contact) => !contact.messaged && !excluded.has(contact.id));
+  const queued = useMemo(() => new Set(queuedIds ?? []), [queuedIds]);
+  const shortcutMode = sendMode === 'shortcut';
+  const pending = contacts.filter((contact) => {
+    if (contact.messaged || excluded.has(contact.id)) return false;
+    if (shortcutMode && queued.has(contact.id)) return false;
+    return true;
+  });
+  const queuedPeople = (queuedIds ?? [])
+    .map((id) => contacts.find((contact) => contact.id === id))
+    .filter((contact): contact is Contact => {
+      if (!contact) return false;
+      return !contact.messaged && !excluded.has(contact.id);
+    });
   const sent = contacts.filter((contact) => contact.messaged && !excluded.has(contact.id));
   const excludedPeople = contacts.filter((contact) => excluded.has(contact.id));
   const messageRef = useRef<HTMLTextAreaElement>(null);
 
   const [focusId, setFocusId] = useState<string | null>(null);
   const [awaitingId, setAwaitingId] = useState<string | null>(null);
+  const [awaitingBatch, setAwaitingBatch] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
+  const [clipboardError, setClipboardError] = useState(false);
 
   const current =
     (focusId ? pending.find((contact) => contact.id === focusId) : undefined) ??
@@ -71,14 +118,17 @@ export function Queue({
   const message = current ? messageForContact(current, template, placeholder) : '';
   const customized = Boolean(current && hasCustomMessage(current));
   const canText = Boolean(current && current.phone.trim());
-  const shortcutMode = sendMode === 'shortcut';
   const activeShortcutName = resolveShortcutName(shortcutName);
-  const sendHref =
-    current && canText
-      ? shortcutMode
-        ? buildShortcutUrl(shortcutName, current.phone, message)
-        : buildSmsHref(current.phone, message, ios)
-      : undefined;
+  const smsHref =
+    current && canText && !shortcutMode ? buildSmsHref(current.phone, message, ios) : undefined;
+  const batchMessages = batchMessagesFor(queuedPeople, queuedPeople.map((c) => c.id), template, placeholder);
+  const batchLaunch =
+    shortcutMode && batchMessages.length > 0
+      ? buildShortcutBatchUrl(shortcutName, batchMessages)
+      : null;
+  const reviewComplete = contacts.length > 0 && pending.length === 0;
+  const batchReady = shortcutMode && queuedPeople.length > 0;
+  const sendAllLabel = `Send all ${queuedPeople.length} ${queuedPeople.length === 1 ? 'text' : 'texts'} via Shortcut`;
 
   useEffect(() => {
     const el = messageRef.current;
@@ -99,9 +149,34 @@ export function Queue({
     setAwaitingId(current.id);
   }
 
+  function queueCurrent() {
+    if (!current || !canText) return;
+    onQueue(current.id);
+    setFocusId(null);
+  }
+
+  function beginBatchSend() {
+    setClipboardError(false);
+    setAwaitingBatch(true);
+  }
+
+  async function copyBatchPayload() {
+    if (!batchLaunch || batchLaunch.input !== 'clipboard') return;
+    try {
+      await navigator.clipboard.writeText(batchLaunch.payload);
+    } catch {
+      setClipboardError(true);
+      setAwaitingBatch(false);
+    }
+  }
+
   const awaiting = awaitingId
     ? contacts.find((contact) => contact.id === awaitingId)
     : undefined;
+
+  const remainingToText = contacts.filter(
+    (contact) => !contact.messaged && !excluded.has(contact.id),
+  ).length;
 
   return (
     <section className="page">
@@ -109,12 +184,18 @@ export function Queue({
         <h1>Text Personal</h1>
         <p className="lede">
           {contacts.length === 0
-            ? `Add people to ${listName}, then text them one at a time.`
-            : pending.length === 0
+            ? shortcutMode
+              ? `Add people to ${listName}, review each note, then send the batch once.`
+              : `Add people to ${listName}, then text them one at a time.`
+            : remainingToText === 0
               ? excludedPeople.length > 0
                 ? `Everyone in ${listName} has been marked as sent or excluded.`
                 : `Everyone in ${listName} has been marked as sent.`
-              : `${pending.length} of ${contacts.length} left to text in ${listName}.`}
+              : shortcutMode
+                ? queuedPeople.length > 0
+                  ? `${pending.length} left to review in ${listName}. ${queuedPeople.length} ready to send.`
+                  : `${pending.length} of ${contacts.length} left to review in ${listName}.`
+                : `${pending.length} of ${contacts.length} left to text in ${listName}.`}
         </p>
       </header>
 
@@ -124,7 +205,7 @@ export function Queue({
         <div className="banner">
           <p>
             {shortcutMode
-              ? 'Tapping Text runs your Apple Shortcut with this person’s number and message. Confirm here after you return so you can move to the next person.'
+              ? 'Review each person, then queue their text. When you finish the list, send the whole batch once with your Apple Shortcut — no bouncing back and forth for every contact.'
               : 'Tapping Text opens your Messages app with the personalized note already filled in. You send it yourself — this app never sends a text on its own.'}
           </p>
           <button type="button" className="text-button" onClick={onDismissTip}>
@@ -147,7 +228,65 @@ export function Queue({
         </div>
       ) : null}
 
-      {contacts.length > 0 && pending.length === 0 ? (
+      {reviewComplete && batchReady ? (
+        <div className="empty-card completion-card batch-ready-card">
+          <h2 className="completion-title">
+            Ready to send {queuedPeople.length} {queuedPeople.length === 1 ? 'text' : 'texts'}
+          </h2>
+          <p>
+            Everyone left in {listName} is in the Ready to send batch. Launch your Shortcut
+            once, then confirm here when you return.
+          </p>
+          {batchLaunch ? (
+            <a
+              className="button button-primary button-xl"
+              href={batchLaunch.url}
+              onClick={() => {
+                beginBatchSend();
+                if (batchLaunch.input === 'clipboard') void copyBatchPayload();
+              }}
+            >
+              {sendAllLabel}
+            </a>
+          ) : null}
+          {batchLaunch?.input === 'clipboard' ? (
+            <p className="send-mode-hint">
+              This batch is large, so the JSON is copied to the clipboard for the Shortcut.
+            </p>
+          ) : null}
+          {clipboardError ? (
+            <p className="field-warn">Could not copy the batch to the clipboard. Try again.</p>
+          ) : null}
+          <p className="send-mode-hint">Sending via Shortcut: {activeShortcutName}</p>
+          {confirmReset ? (
+            <div className="toolbar">
+              <button
+                type="button"
+                className="button button-primary"
+                onClick={() => {
+                  onResetAll();
+                  setConfirmReset(false);
+                }}
+              >
+                Confirm reset
+              </button>
+              <button
+                type="button"
+                className="button button-secondary"
+                onClick={() => setConfirmReset(false)}
+              >
+                Cancel
+              </button>
+            </div>
+          ) : (
+            <button type="button" className="button button-secondary" onClick={() => setConfirmReset(true)}>
+              Start the list over
+            </button>
+          )}
+        </div>
+      ) : null}
+
+      {reviewComplete && !batchReady ? (
         <div className="empty-card completion-card">
           <h2 className="completion-title">Everyone has been texted! 🎉</h2>
           <p>
@@ -236,8 +375,18 @@ export function Queue({
             />
           </div>
 
-          {sendHref ? (
-            <a className="button button-primary button-xl" href={sendHref} onClick={onTextClick}>
+          {shortcutMode ? (
+            canText ? (
+              <button type="button" className="button button-primary button-xl" onClick={queueCurrent}>
+                Queue text for {current.name || 'this person'}
+              </button>
+            ) : (
+              <button type="button" className="button button-primary button-xl" disabled>
+                Add a phone number to text
+              </button>
+            )
+          ) : smsHref ? (
+            <a className="button button-primary button-xl" href={smsHref} onClick={onTextClick}>
               Text {current.name || 'this person'}
             </a>
           ) : (
@@ -307,8 +456,49 @@ export function Queue({
         </div>
       ) : null}
 
+      {shortcutMode && queuedPeople.length > 0 ? (
+        <details className="sent-details queued-details" open>
+          <summary>Ready to send ({queuedPeople.length})</summary>
+          <ul className="people-list compact">
+            {queuedPeople.map((contact) => {
+              const body = messageForContact(contact, template, placeholder);
+              return (
+                <li key={contact.id} className="person-row queued-row">
+                  <span className="person-copy">
+                    <span className="person-name">
+                      {contact.name || 'Untitled'}
+                      <span className="pill pill-queued">Queued</span>
+                    </span>
+                    <span className="person-meta queued-snippet">{messageSnippet(body)}</span>
+                  </span>
+                  <button
+                    type="button"
+                    className="button button-ghost"
+                    onClick={() => onUnqueue(contact.id)}
+                  >
+                    Remove
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+          {!reviewComplete && batchLaunch ? (
+            <a
+              className="button button-primary queued-send-all"
+              href={batchLaunch.url}
+              onClick={() => {
+                beginBatchSend();
+                if (batchLaunch.input === 'clipboard') void copyBatchPayload();
+              }}
+            >
+              {sendAllLabel}
+            </a>
+          ) : null}
+        </details>
+      ) : null}
+
       {sent.length > 0 ? (
-        <details className="sent-details" open={pending.length === 0}>
+        <details className="sent-details" open={pending.length === 0 && queuedPeople.length === 0}>
           <summary>
             {sent.length} already marked as sent
           </summary>
@@ -335,7 +525,7 @@ export function Queue({
       ) : null}
 
       {excludedPeople.length > 0 ? (
-        <details className="sent-details" open={pending.length === 0}>
+        <details className="sent-details" open={pending.length === 0 && queuedPeople.length === 0}>
           <summary>
             {excludedPeople.length} excluded
           </summary>
@@ -361,14 +551,16 @@ export function Queue({
         </details>
       ) : null}
 
-      {(sent.length > 0 || excludedPeople.length > 0) && pending.length > 0 && !confirmReset ? (
+      {(sent.length > 0 || excludedPeople.length > 0 || queuedPeople.length > 0) &&
+      pending.length > 0 &&
+      !confirmReset ? (
         <button type="button" className="text-button reset-link" onClick={() => setConfirmReset(true)}>
-          Reset sent and excluded
+          Reset sent, queued, and excluded
         </button>
       ) : null}
       {confirmReset && pending.length > 0 ? (
         <div className="banner">
-          Reset sent and excluded people for this list?
+          Reset sent, queued, and excluded people for this list?
           <div className="toolbar">
             <button
               type="button"
@@ -409,6 +601,38 @@ export function Queue({
                 }}
               >
                 Mark as sent
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {awaitingBatch && queuedPeople.length > 0 ? (
+        <div className="sheet" role="dialog" aria-modal="true" aria-labelledby="batch-confirm-title">
+          <div className="sheet-card">
+            <h2 id="batch-confirm-title">
+              Did all {queuedPeople.length} {queuedPeople.length === 1 ? 'text' : 'texts'} send?
+            </h2>
+            <p className="lede">
+              If they did, everyone in the Ready to send batch will be marked as sent.
+            </p>
+            <div className="sheet-actions">
+              <button
+                type="button"
+                className="button button-secondary"
+                onClick={() => setAwaitingBatch(false)}
+              >
+                Not yet, keep queued
+              </button>
+              <button
+                type="button"
+                className="button button-primary"
+                onClick={() => {
+                  onMarkQueuedSent();
+                  setAwaitingBatch(false);
+                }}
+              >
+                Yes, mark all {queuedPeople.length} sent
               </button>
             </div>
           </div>

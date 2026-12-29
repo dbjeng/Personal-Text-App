@@ -20,13 +20,16 @@ import {
   createList,
   deleteList,
   excludeContact,
+  markQueuedSent,
   pendingCount,
+  queueContact,
   renameList,
   resetActiveListProgress,
   restoreContact,
   setActiveContacts,
   switchList,
   uniqueListName,
+  unqueueContact,
 } from './lib/lists';
 import { resetContactMessage, setContactMessage } from './lib/message';
 import { loadData, saveData } from './lib/storage';
@@ -77,20 +80,39 @@ export default function App() {
   }, [tab]);
 
   useEffect(() => {
+    const shell = mainRef.current?.parentElement;
+    if (!shell) return;
+    const lockShellScroll = () => {
+      if (shell.scrollTop !== 0) shell.scrollTop = 0;
+      if (shell.scrollLeft !== 0) shell.scrollLeft = 0;
+    };
+    shell.addEventListener('scroll', lockShellScroll);
+    return () => shell.removeEventListener('scroll', lockShellScroll);
+  }, []);
+
+  useEffect(() => {
     const main = mainRef.current;
     if (!main) return;
+
+    const isEditableField = (element: HTMLElement) => {
+      if (element.matches('textarea, select')) return true;
+      if (!(element instanceof HTMLInputElement)) return false;
+      return !['radio', 'checkbox', 'button', 'submit', 'reset', 'hidden', 'file'].includes(
+        element.type,
+      );
+    };
 
     const scrollFocusedFieldIntoView = () => {
       const active = document.activeElement;
       if (!(active instanceof HTMLElement) || !main.contains(active)) return;
-      if (!active.matches('input, textarea, select')) return;
+      if (!isEditableField(active)) return;
       active.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     };
 
     const onFocusIn = (event: FocusEvent) => {
       const target = event.target;
       if (!(target instanceof HTMLElement)) return;
-      if (!target.matches('input, textarea, select')) return;
+      if (!isEditableField(target)) return;
       requestAnimationFrame(scrollFocusedFieldIntoView);
     };
 
@@ -140,6 +162,18 @@ export default function App() {
     setData((current) => restoreContact(current, activeList(current).id, id));
   }
 
+  function queueCurrent(id: string) {
+    setData((current) => queueContact(current, activeList(current).id, id));
+  }
+
+  function unqueueCurrent(id: string) {
+    setData((current) => unqueueContact(current, activeList(current).id, id));
+  }
+
+  function confirmQueuedSent() {
+    setData((current) => markQueuedSent(current, activeList(current).id));
+  }
+
   function changeCustomMessage(id: string, nextMessage: string) {
     setContacts(
       setContactMessage(contacts, id, nextMessage, data.template, data.placeholder),
@@ -161,7 +195,14 @@ export default function App() {
 
     if (destination.kind === 'new') {
       const label = uniqueListName(withDirectory, destination.name);
-      const blankList = { id: '', name: '', contacts: [] as Contact[], createdAt: 0, excludedIds: [] as string[] };
+      const blankList = {
+        id: '',
+        name: '',
+        contacts: [] as Contact[],
+        createdAt: 0,
+        excludedIds: [] as string[],
+        queuedIds: [] as string[],
+      };
       const { toAdd } = contactsNotAlreadyOnList(blankList, imported);
       setData(createList(withDirectory, label, toAdd));
       const count = `${toAdd.length} ${toAdd.length === 1 ? 'person' : 'people'}`;
@@ -233,6 +274,7 @@ export default function App() {
             key={list.id}
             contacts={contacts}
             excludedIds={list.excludedIds ?? []}
+            queuedIds={list.queuedIds ?? []}
             listName={list.name}
             listSwitcher={switcher}
             template={data.template}
@@ -245,6 +287,9 @@ export default function App() {
             onResetAll={resetAll}
             onExclude={excludeCurrent}
             onRestore={restoreExcluded}
+            onQueue={queueCurrent}
+            onUnqueue={unqueueCurrent}
+            onMarkQueuedSent={confirmQueuedSent}
             onCustomMessageChange={changeCustomMessage}
             onResetCustomMessage={resetCustomMessage}
             onAddPeople={() => setTab('people')}

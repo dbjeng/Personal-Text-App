@@ -28,6 +28,11 @@ export interface PresetList {
    * the preset list and in All Contacts. Missing on older payloads → [].
    */
   excludedIds: string[];
+  /**
+   * Contact ids reviewed in Apple Shortcut mode and waiting for a batch send.
+   * Missing on older payloads → []. Ignored while `sendMode` is `'sms'`.
+   */
+  queuedIds: string[];
 }
 
 export interface AppData {
@@ -94,6 +99,7 @@ export function newList(name: string, contacts: Contact[] = []): PresetList {
     contacts,
     createdAt: Date.now(),
     excludedIds: [],
+    queuedIds: [],
   };
 }
 

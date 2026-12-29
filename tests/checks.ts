@@ -3,14 +3,18 @@ import {
   createList,
   deleteList,
   excludeContact,
+  markQueuedSent,
   pendingCount,
+  queueContact,
   queueIsComplete,
   renameList,
   resetListProgress,
   restoreContact,
+  reviewContacts,
   setActiveContacts,
   setListContacts,
   switchList,
+  unqueueContact,
 } from '../src/lib/lists';
 import {
   hasCustomMessage,
@@ -45,8 +49,16 @@ import {
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { Queue } from '../src/components/Queue';
-import { buildShortcutUrl, buildSmsHref, resolveShortcutName } from '../src/lib/sms';
+import {
+  buildShortcutBatchPayload,
+  buildShortcutBatchUrl,
+  buildShortcutUrl,
+  buildSmsHref,
+  resolveShortcutName,
+  SHORTCUT_TEXT_URL_MAX_LENGTH,
+} from '../src/lib/sms';
 import { DEFAULT_SHORTCUT_NAME } from '../src/lib/types';
+import { messageSnippet } from '../src/lib/format';
 
 let passed = 0;
 const failures: string[] = [];
@@ -928,6 +940,7 @@ function eq(name: string, actual: unknown, expected: unknown) {
     }),
   )!;
   eq('older v2 payloads default excludedIds to []', legacy.lists[0].excludedIds, []);
+  eq('older v2 payloads default queuedIds to []', legacy.lists[0].queuedIds, []);
 
   const parsed = parseV2(
     JSON.stringify({
@@ -997,44 +1010,88 @@ function eq(name: string, actual: unknown, expected: unknown) {
   eq('whitespace shortcut name falls back', resolveShortcutName('   '), DEFAULT_SHORTCUT_NAME);
   eq('custom shortcut name is kept', resolveShortcutName('  My Sender  '), 'My Sender');
 
-  const basic = buildShortcutUrl('Text Personal Send', '+1 (415) 555-0142', 'Hi Maya');
+  const oneMessagePayload = buildShortcutBatchPayload([{ phone: '+1 (415) 555-0142', body: 'Hi Maya' }]);
+  eq('one-message payload uses the unified messages schema', JSON.parse(oneMessagePayload), {
+    messages: [{ phone: '+14155550142', body: 'Hi Maya' }],
+  });
+
+  const oneLaunch = buildShortcutBatchUrl('Text Personal Send', [
+    { phone: '+1 (415) 555-0142', body: 'Hi Maya' },
+  ]);
+  eq('one-message batch uses input=text', oneLaunch.input, 'text');
   eq(
-    'shortcut url encodes name, phone, and body',
-    basic,
-    `shortcuts://run-shortcut?name=${encodeURIComponent('Text Personal Send')}&input=text&text=${encodeURIComponent(JSON.stringify({ phone: '+14155550142', body: 'Hi Maya' }))}`,
+    'shortcut url encodes name and unified payload',
+    oneLaunch.url,
+    `shortcuts://run-shortcut?name=${encodeURIComponent('Text Personal Send')}&input=text&text=${encodeURIComponent(oneMessagePayload)}`,
   );
-  check('shortcut url uses the Shortcuts scheme', basic.startsWith('shortcuts://run-shortcut?'));
-  check('shortcut url sets input=text', basic.includes('&input=text&'));
+  check('shortcut url uses the Shortcuts scheme', oneLaunch.url.startsWith('shortcuts://run-shortcut?'));
+  check('shortcut url sets input=text', oneLaunch.url.includes('&input=text&'));
+  eq('buildShortcutUrl matches the one-message batch url', buildShortcutUrl('Text Personal Send', '+1 (415) 555-0142', 'Hi Maya'), oneLaunch.url);
+
+  const multiLaunch = buildShortcutBatchUrl('Text Personal Send', [
+    { phone: '+1 (415) 555-0142', body: 'Hi Maya' },
+    { phone: '312-555-0198', body: 'Hi Jordan' },
+  ]);
+  eq('multi-message batch stays on input=text when short', multiLaunch.input, 'text');
+  eq('multi-message payload keeps both people', JSON.parse(multiLaunch.payload), {
+    messages: [
+      { phone: '+14155550142', body: 'Hi Maya' },
+      { phone: '3125550198', body: 'Hi Jordan' },
+    ],
+  });
+  check('multi-message url includes encoded payload', multiLaunch.url.includes(encodeURIComponent(multiLaunch.payload)));
 
   const multiline = 'Hi Maya,\nSee you at 7.\nBring snacks.';
-  const multilineUrl = buildShortcutUrl('Text Personal Send', '4155550142', multiline);
+  const multilineLaunch = buildShortcutBatchUrl('Text Personal Send', [{ phone: '4155550142', body: multiline }]);
+  const multilineUrl = multilineLaunch.url;
   const multilineText = decodeURIComponent(multilineUrl.split('&text=')[1] ?? '');
   eq('shortcut payload keeps newlines', JSON.parse(multilineText), {
-    phone: '4155550142',
-    body: multiline,
+    messages: [{ phone: '4155550142', body: multiline }],
   });
   check('shortcut url encodes newline characters', multilineUrl.includes('%0A') || multilineUrl.includes('%5Cn') || multilineText.includes('\n'));
 
   const emojiBody = 'Hello Maya 👋🎉 — see you soon!';
-  const emojiUrl = buildShortcutUrl('Text Personal Send', '4155550142', emojiBody);
+  const emojiUrl = buildShortcutBatchUrl('Text Personal Send', [{ phone: '4155550142', body: emojiBody }]).url;
   eq('shortcut payload keeps emojis', JSON.parse(decodeURIComponent(emojiUrl.split('&text=')[1] ?? '')), {
-    phone: '4155550142',
-    body: emojiBody,
+    messages: [{ phone: '4155550142', body: emojiBody }],
   });
 
   const quotedBody = 'Maya said "hello" and mentioned {braces}';
-  const quotedUrl = buildShortcutUrl('Text Personal Send', '4155550142', quotedBody);
+  const quotedUrl = buildShortcutBatchUrl('Text Personal Send', [{ phone: '4155550142', body: quotedBody }]).url;
   eq('shortcut payload keeps quotes', JSON.parse(decodeURIComponent(quotedUrl.split('&text=')[1] ?? '')), {
-    phone: '4155550142',
-    body: quotedBody,
+    messages: [{ phone: '4155550142', body: quotedBody }],
   });
 
-  const intlUrl = buildShortcutUrl('Text Personal Send', '+44 20 7946 0958', 'Hi');
+  const intlUrl = buildShortcutBatchUrl('Text Personal Send', [{ phone: '+44 20 7946 0958', body: 'Hi' }]).url;
   eq('shortcut payload keeps international plus', JSON.parse(decodeURIComponent(intlUrl.split('&text=')[1] ?? '')), {
-    phone: '+442079460958',
-    body: 'Hi',
+    messages: [{ phone: '+442079460958', body: 'Hi' }],
   });
   check('encoded international plus is present', intlUrl.includes(encodeURIComponent('+442079460958')) || decodeURIComponent(intlUrl).includes('+442079460958'));
+
+  const longBody = 'A'.repeat(SHORTCUT_TEXT_URL_MAX_LENGTH);
+  const longLaunch = buildShortcutBatchUrl('Text Personal Send', [
+    { phone: '4155550142', body: longBody },
+    { phone: '3125550198', body: longBody },
+  ]);
+  eq('oversized batch falls back to clipboard input', longLaunch.input, 'clipboard');
+  eq(
+    'clipboard fallback url reads Shortcut Input from the clipboard',
+    longLaunch.url,
+    `shortcuts://run-shortcut?name=${encodeURIComponent('Text Personal Send')}&input=clipboard`,
+  );
+  check('clipboard fallback still carries the same JSON payload', longLaunch.payload.includes(longBody.slice(0, 20)));
+  check(
+    'text url for the oversized batch would exceed the threshold',
+    `shortcuts://run-shortcut?name=${encodeURIComponent('Text Personal Send')}&input=text&text=${encodeURIComponent(longLaunch.payload)}`.length >
+      SHORTCUT_TEXT_URL_MAX_LENGTH,
+  );
+  check('short batches stay at or under the text url threshold', oneLaunch.url.length <= SHORTCUT_TEXT_URL_MAX_LENGTH);
+
+  eq(
+    'blank shortcut name falls back in the batch url',
+    buildShortcutBatchUrl('   ', [{ phone: '4155550142', body: 'Hi' }]).url,
+    buildShortcutBatchUrl(DEFAULT_SHORTCUT_NAME, [{ phone: '4155550142', body: 'Hi' }]).url,
+  );
 
   eq(
     'blank shortcut name falls back in the url',
@@ -1076,6 +1133,8 @@ function eq(name: string, actual: unknown, expected: unknown) {
   )!;
   eq('older v2 payloads default sendMode to sms', olderV2.sendMode, 'sms');
   eq('older v2 payloads default shortcutName', olderV2.shortcutName, DEFAULT_SHORTCUT_NAME);
+  eq('older v2 payloads default queuedIds to []', olderV2.lists[0].queuedIds, []);
+  eq('empty data lists start with queuedIds []', emptyData().lists[0].queuedIds, []);
 
   const invalidMode = parseV2(
     JSON.stringify({
@@ -1177,6 +1236,7 @@ function eq(name: string, actual: unknown, expected: unknown) {
   const queueProps = {
     contacts: [queueContact],
     excludedIds: [] as string[],
+    queuedIds: [] as string[],
     listName: 'My list',
     listSwitcher: null,
     template: 'Hi <name>',
@@ -1189,6 +1249,9 @@ function eq(name: string, actual: unknown, expected: unknown) {
     onResetAll: noop,
     onExclude: noop,
     onRestore: noop,
+    onQueue: noop,
+    onUnqueue: noop,
+    onMarkQueuedSent: noop,
     onCustomMessageChange: noop,
     onResetCustomMessage: noop,
     onAddPeople: noop,
@@ -1199,19 +1262,21 @@ function eq(name: string, actual: unknown, expected: unknown) {
   check('sms mode Text button uses an sms: link', smsMarkup.includes('href="sms:'));
   check('sms mode does not use a shortcuts: link', !smsMarkup.includes('shortcuts://run-shortcut'));
   check('sms mode hides the shortcut indicator', !smsMarkup.includes('Sending via Shortcut:'));
+  check('sms mode still labels the button Text Maya Chen', smsMarkup.includes('Text Maya Chen'));
 
   const shortcutMarkup = renderToStaticMarkup(
     createElement(Queue, { ...queueProps, sendMode: 'shortcut', shortcutName: 'Text Personal Send' }),
   );
-  const expectedShortcutHref = buildShortcutUrl('Text Personal Send', queueContact.phone, 'Hi Maya Chen');
-  const escapedShortcutHref = expectedShortcutHref.replaceAll('&', '&amp;');
-  check('shortcut mode Text button uses the shortcuts url', shortcutMarkup.includes(`href="${escapedShortcutHref}"`));
-  check('shortcut mode does not use an sms: link', !shortcutMarkup.includes('href="sms:'));
+  check('shortcut mode queues instead of launching Shortcuts', shortcutMarkup.includes('Queue text for Maya Chen'));
+  check('shortcut mode review step does not use an sms: link', !shortcutMarkup.includes('href="sms:'));
+  check(
+    'shortcut mode review step does not launch Shortcuts yet',
+    !shortcutMarkup.includes('shortcuts://run-shortcut'),
+  );
   check(
     'shortcut mode shows the active shortcut name',
     shortcutMarkup.includes('Sending via Shortcut: Text Personal Send'),
   );
-  check('shortcut mode still labels the button Text Maya Chen', shortcutMarkup.includes('Text Maya Chen'));
 
   const customNameMarkup = renderToStaticMarkup(
     createElement(Queue, { ...queueProps, sendMode: 'shortcut', shortcutName: '  My Sender  ' }),
@@ -1226,7 +1291,214 @@ function eq(name: string, actual: unknown, expected: unknown) {
       createElement(Queue, { ...queueProps, sendMode: 'shortcut', shortcutName: '   ' }),
     ).includes('Sending via Shortcut: Text Personal Send'),
   );
+
+  const jordanContact = newContact({ id: 'jordan', name: 'Jordan Alvarez', phone: '3125550198' });
+  const queuedMarkup = renderToStaticMarkup(
+    createElement(Queue, {
+      ...queueProps,
+      contacts: [queueContact, jordanContact],
+      queuedIds: ['maya'],
+      sendMode: 'shortcut',
+      shortcutName: 'Text Personal Send',
+    }),
+  );
+  check('queued contacts appear in Ready to send', queuedMarkup.includes('Ready to send (1)'));
+  check('queued contact shows a message snippet', queuedMarkup.includes(messageSnippet('Hi Maya Chen')));
+  check('queued contact can be removed from the batch', queuedMarkup.includes('Remove'));
+  check(
+    'partial batch still offers Send all from Ready to send',
+    queuedMarkup.includes('Send all 1 text via Shortcut'),
+  );
+  check('review continues with the next unqueued person', queuedMarkup.includes('Queue text for Jordan Alvarez'));
+  const partialLaunch = buildShortcutBatchUrl('Text Personal Send', [
+    { phone: queueContact.phone, body: 'Hi Maya Chen' },
+  ]);
+  check(
+    'partial Send all uses the unified Shortcuts url',
+    queuedMarkup.includes(`href="${partialLaunch.url.replaceAll('&', '&amp;')}"`),
+  );
+
+  const finishedMarkup = renderToStaticMarkup(
+    createElement(Queue, {
+      ...queueProps,
+      contacts: [queueContact, jordanContact],
+      queuedIds: ['maya', 'jordan'],
+      sendMode: 'shortcut',
+    }),
+  );
+  check('finished review shows the batch launch card', finishedMarkup.includes('Ready to send 2 texts'));
+  check('finished review offers Send all 2 texts via Shortcut', finishedMarkup.includes('Send all 2 texts via Shortcut'));
+
+  const smsQueuedMarkup = renderToStaticMarkup(
+    createElement(Queue, {
+      ...queueProps,
+      contacts: [queueContact, jordanContact],
+      queuedIds: ['maya'],
+      sendMode: 'sms',
+    }),
+  );
+  check('switching back to sms mode restores one-by-one Text', smsQueuedMarkup.includes('Text Maya Chen'));
+  check('sms mode ignores Ready to send batch UI', !smsQueuedMarkup.includes('Ready to send'));
+  check('sms mode with queued ids still uses sms: links', smsQueuedMarkup.includes('href="sms:'));
 }
+
+// ---------- Shortcut batch queue ----------
+{
+  let data: AppData = emptyData();
+  const maya = newContact({ id: 'maya', name: 'Maya Chen', phone: '4155550142' });
+  const jordan = newContact({
+    id: 'jordan',
+    name: 'Jordan Alvarez',
+    phone: '3125550198',
+    customMessage: 'Jordan, see you at 7.',
+  });
+  const priya = newContact({ id: 'priya', name: 'Priya Shah', phone: '2065550107' });
+  data = setActiveContacts(data, [maya, jordan, priya]);
+  const listId = data.activeListId;
+
+  eq('new lists start with empty queuedIds', data.lists[0].queuedIds, []);
+  eq('review queue starts as the full pending list', reviewContacts(data.lists[0]).map((c) => c.id), [
+    'maya',
+    'jordan',
+    'priya',
+  ]);
+
+  data = queueContact(data, listId, maya.id);
+  eq('queue stores the contact id', data.lists[0].queuedIds, ['maya']);
+  eq('queued person leaves the review queue', reviewContacts(data.lists[0]).map((c) => c.id), ['jordan', 'priya']);
+  eq('queueing does not mark the person sent', data.lists[0].contacts.find((c) => c.id === 'maya')?.messaged, false);
+  eq('pending count still includes queued people', pendingCount(data.lists[0]), 3);
+
+  data = queueContact(data, listId, maya.id);
+  eq('queueing twice does not duplicate the id', data.lists[0].queuedIds, ['maya']);
+
+  data = queueContact(data, listId, jordan.id);
+  eq('queue keeps insertion order', data.lists[0].queuedIds, ['maya', 'jordan']);
+
+  data = unqueueContact(data, listId, maya.id);
+  eq('unqueue removes the id', data.lists[0].queuedIds, ['jordan']);
+  eq('unqueued person returns to review', reviewContacts(data.lists[0]).map((c) => c.id), ['maya', 'priya']);
+
+  data = queueContact(data, listId, maya.id);
+  data = excludeContact(data, listId, jordan.id);
+  eq('excluding a queued person drops them from the batch', data.lists[0].queuedIds, ['maya']);
+  eq('excluded queued person is not pending', pendingCount(data.lists[0]), 2);
+
+  data = restoreContact(data, listId, jordan.id);
+  eq('restore does not put the person back into the batch', data.lists[0].queuedIds, ['maya']);
+
+  data = queueContact(data, listId, jordan.id);
+  data = queueContact(data, listId, priya.id);
+  eq('all three can be queued', data.lists[0].queuedIds, ['maya', 'jordan', 'priya']);
+  eq('review queue is empty when everyone is queued', reviewContacts(data.lists[0]).length, 0);
+  check('queued-only list is not send-complete yet', !queueIsComplete(data.lists[0]));
+
+  const batchPayload = JSON.parse(
+    buildShortcutBatchPayload(
+      data.lists[0].queuedIds.map((id) => {
+        const contact = data.lists[0].contacts.find((item) => item.id === id)!;
+        return { phone: contact.phone, body: contact.customMessage ?? `Hi ${contact.name}` };
+      }),
+    ),
+  );
+  eq('batch payload uses customMessage when set', batchPayload.messages[1], {
+    phone: '3125550198',
+    body: 'Jordan, see you at 7.',
+  });
+
+  data = markQueuedSent(data, listId);
+  eq('confirming the batch marks every queued person sent', data.lists[0].contacts.map((c) => c.messaged), [
+    true,
+    true,
+    true,
+  ]);
+  eq('confirming the batch clears queuedIds', data.lists[0].queuedIds, []);
+  check('confirmed batch completes the queue', queueIsComplete(data.lists[0]));
+
+  data = resetListProgress(data, listId);
+  eq('reset clears queued ids', data.lists[0].queuedIds, []);
+  eq('reset clears sent marks after a batch', data.lists[0].contacts.map((c) => c.messaged), [false, false, false]);
+
+  data = queueContact(data, listId, maya.id);
+  data = {
+    ...data,
+    sendMode: 'sms',
+  };
+  eq('switching to sms keeps stored queued ids', data.lists[0].queuedIds, ['maya']);
+  eq('sms pending queue still includes previously queued people', pendingCount(data.lists[0]), 3);
+
+  const parsedQueued = parseV2(
+    JSON.stringify({
+      version: 2,
+      template: 'Hi <name>',
+      placeholder: 'name',
+      theme: 'dark',
+      seenSmsTip: true,
+      sendMode: 'shortcut',
+      shortcutName: 'Text Personal Send',
+      activeListId: 'list-a',
+      lists: [
+        {
+          id: 'list-a',
+          name: 'My list',
+          createdAt: 1,
+          queuedIds: ['jordan', 'missing', 'jordan', 'maya'],
+          contacts: [
+            { id: 'maya', name: 'Maya Chen', phone: '4155550142', notes: '', messaged: true, messagedAt: 4 },
+            { id: 'jordan', name: 'Jordan Alvarez', phone: '3125550198', notes: '', messaged: false, messagedAt: null },
+          ],
+        },
+      ],
+      directory: [],
+    }),
+  )!;
+  eq('parseV2 keeps valid queued ids and drops unknown, duplicate, and sent ids', parsedQueued.lists[0].queuedIds, [
+    'jordan',
+  ]);
+
+  const memory = new Map<string, string>();
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: {
+      getItem(key: string) {
+        return memory.has(key) ? memory.get(key)! : null;
+      },
+      setItem(key: string, value: string) {
+        memory.set(key, String(value));
+      },
+      removeItem(key: string) {
+        memory.delete(key);
+      },
+    },
+  });
+
+  let persisted: AppData = emptyData();
+  persisted = {
+    ...persisted,
+    sendMode: 'shortcut',
+  };
+  persisted = setActiveContacts(persisted, [
+    newContact({ id: 'maya', name: 'Maya Chen', phone: '4155550142' }),
+    newContact({ id: 'jordan', name: 'Jordan Alvarez', phone: '3125550198' }),
+  ]);
+  persisted = queueContact(persisted, persisted.activeListId, 'maya');
+  saveData(persisted);
+  const raw = memory.get(STORAGE_KEY) ?? '';
+  check('localStorage payload includes queuedIds', raw.includes('"queuedIds":["maya"]'));
+  const reloaded = loadData();
+  eq('reload keeps queued ids', reloaded.lists[0].queuedIds, ['maya']);
+  eq('reload keeps shortcut mode', reloaded.sendMode, 'shortcut');
+  eq('reload leaves the queued person unsent', reloaded.lists[0].contacts.find((c) => c.id === 'maya')?.messaged, false);
+
+  persisted = { ...reloaded, sendMode: 'sms' };
+  saveData(persisted);
+  const smsReload = loadData();
+  eq('reload after switching to sms keeps queued ids stored', smsReload.lists[0].queuedIds, ['maya']);
+  eq('sms reload still treats the queued person as pending', pendingCount(smsReload.lists[0]), 2);
+}
+
+console.log(`${passed} passed, ${failures.length} failed`);
+if (failures.length) process.exit(1);
 
 console.log(`${passed} passed, ${failures.length} failed`);
 if (failures.length) process.exit(1);

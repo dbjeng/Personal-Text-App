@@ -1,8 +1,8 @@
 # Text Personal
 
-A phone-installable Progressive Web App for sending personalized text messages **one person at a time**.
+A phone-installable Progressive Web App for sending personalized text messages.
 
-You write a message template with a placeholder such as `<name>` or `{{name}}` for the full name, or `<first_name>` / `{{first_name}}` for a first-name greeting, keep one or more lists of people, and tap **Text** next to each person. By default that opens the phone’s native Messages app with their number and the filled-in message already there. You review it and tap Send yourself. On iPhone you can optionally switch **Sending mode** to **Apple Shortcut**, which runs a Shortcut you create once and can send from your own number without opening the Messages compose screen. Every person you add or import is also saved in a persistent **All Contacts** directory, so you can re-import an updated iPhone `.vcf` without creating duplicates and add people from that directory onto any preset list.
+You write a message template with a placeholder such as `<name>` or `{{name}}` for the full name, or `<first_name>` / `{{first_name}}` for a first-name greeting, keep one or more lists of people, and work through them on the Text tab. By default that opens the phone’s native Messages app **one person at a time** with their number and the filled-in message already there. You review it and tap Send yourself. On iPhone you can optionally switch **Sending mode** to **Apple Shortcut**: review each person in Text Personal, queue their note, then launch one Shortcut with the whole batch so you are not bouncing back to Shortcuts for every contact. Every person you add or import is also saved in a persistent **All Contacts** directory, so you can re-import an updated iPhone `.vcf` without creating duplicates and add people from that directory onto any preset list.
 
 This README is written so another AI assistant or a new developer can pick up the project with no prior context.
 
@@ -14,9 +14,9 @@ This README is written so another AI assistant or a new developer can pick up th
 
 **Why it is 100% client-only.** There is no backend, no account, and no server-side storage. The production site is static files on GitHub Pages. All app state lives on the device in `localStorage`. That keeps personal contact data on the phone, works offline after the first load, and means there is nothing to host besides the static build.
 
-**Why the default is native `sms:` links.** Tapping **Text** opens a `sms:` URI. The OS Messages app (iMessage / SMS on iPhone, the default SMS app on Android) shows the number and body. The user always reviews the draft and taps Send in that app. Text Personal never talks to an SMS gateway and has no bulk-send action. That is intentional: the person sending stays in control of every message.
+**Why the default is native `sms:` links.** Tapping **Text** opens a `sms:` URI. The OS Messages app (iMessage / SMS on iPhone, the default SMS app on Android) shows the number and body. The user always reviews the draft and taps Send in that app. Text Personal never talks to an SMS gateway. In Messages-app mode there is no bulk-send action. That is intentional: the person sending stays in control of every message.
 
-**Optional Apple Shortcut mode (iPhone).** The Install tab can switch `sendMode` to `'shortcut'`. Tapping **Text** then opens `shortcuts://run-shortcut?...` with a JSON payload `{"phone","body"}`. The user creates a Shortcut once in Apple’s Shortcuts app (Get Dictionary from Input → Get Dictionary Value for `phone` and `body` → Send Message, with **Show When Run** off). The Shortcut sends from the phone’s own number. Text Personal still advances one person at a time and still asks **Did you send the text?** when you return to the app.
+**Optional Apple Shortcut mode (iPhone).** The Install tab can switch `sendMode` to `'shortcut'`. On the Text tab, **Queue text for {name}** adds the current person to that list’s `queuedIds` and advances to the next person with no app switch. When the user is ready, **Send all N texts via Shortcut** launches `shortcuts://run-shortcut?...` once with the unified JSON payload `{"messages":[{"phone":"+1...","body":"..."}, ...]}`. Each body is that contact’s `customMessage` when set, otherwise the rendered template. If the Shortcuts URL is `<= 6000` characters, the JSON is passed as `input=text`. Larger batches copy the same JSON to the clipboard and launch `input=clipboard`. The user creates one Shortcut (`Text Personal Send`, name editable) that reads `messages`, repeats over each item, and **Send Message**s with **Show When Run** off. After returning, Text Personal asks **Did all N texts send?** Confirming moves every queued person to sent and clears `queuedIds`.
 
 The UI copy states the default Messages-app flow on first launch and again on the Install tab. Shortcut mode updates that copy so the active sending path is clear.
 
@@ -99,7 +99,7 @@ Personal-Text-App/
 │   ├── App.tsx                    # Tabs, persistence, theme, list operations
 │   ├── index.css                  # Slate Blue tokens + layout
 │   ├── components/
-│   │   ├── Queue.tsx              # Text tab: queue, editable message, exclude, sms: or Shortcut link, skip, mark sent
+│   │   ├── Queue.tsx              # Text tab: review, sms: link or Shortcut batch queue, skip, exclude, mark sent
 │   │   ├── Contacts.tsx           # People tab: This List vs All Contacts, CRUD, import, export
 │   │   ├── AllContacts.tsx        # All Contacts directory: search, select, add to list
 │   │   ├── ImportSheet.tsx        # CSV column-mapping sheet + vCard preview sheet
@@ -110,16 +110,16 @@ Personal-Text-App/
 │   └── lib/
 │       ├── types.ts               # AppData, Contact, PresetList, directory, storage keys, defaults
 │       ├── storage.ts             # load/save, v2 parse, v1→v2 migration, directory backfill
-│       ├── lists.ts               # List CRUD, pending queue, exclude/restore, progress reset
+│       ├── lists.ts               # List CRUD, pending queue, exclude/restore, Shortcut batch queue, progress reset
 │       ├── directory.ts           # All Contacts upsert, backfill, add-to-list
 │       ├── template.ts            # Placeholder replacement and first-name extraction
 │       ├── message.ts             # Per-person Text-tab message overrides
-│       ├── sms.ts                 # Phone normalize/display + sms: and Apple Shortcut URI builders
+│       ├── sms.ts                 # Phone normalize/display + sms: and Apple Shortcut batch URI builders
 │       ├── csv.ts                 # CSV parse, column detect, mapping, export
 │       ├── vcard.ts               # vCard 2.1 / 3.0 / 4.0 parser
 │       ├── platform.ts            # isIOS / isAndroid / isStandalone
 │       └── format.ts              # Initials and avatar color
-└── tests/checks.ts                # Assertion suite (lists, migration, CSV, SMS, Shortcuts, vCard, directory, first-name templates, custom messages, exclude)
+└── tests/checks.ts                # Assertion suite (lists, migration, CSV, SMS, Shortcuts, batch queue, vCard, directory, first-name templates, custom messages, exclude)
 ```
 
 There is **no** checked-in `manifest.webmanifest` or `sw.js`. `vite-plugin-pwa` emits `dist/manifest.webmanifest`, `dist/sw.js`, `dist/registerSW.js`, and the Workbox runtime during `npm run build`. `registerSW.js` registers `/Personal-Text-App/sw.js` with scope `/Personal-Text-App/`.
@@ -134,7 +134,7 @@ There is **no** checked-in `manifest.webmanifest` or `sw.js`. `vite-plugin-pwa` 
 
 | Tab label | Internal id | Component | Role |
 | --- | --- | --- | --- |
-| **Text** | `queue` | `Queue` | Current person, editable message, Text / Skip / Exclude / Mark as sent |
+| **Text** | `queue` | `Queue` | Current person, editable message, Text or Queue / Skip / Exclude / Mark as sent, Ready to send batch |
 | **People** | `people` | `Contacts` | This List vs All Contacts, add/edit/delete, search, import, export |
 | **Template** | `template` | `TemplateEditor` | Shared message and placeholder word |
 | **Install** | `install` | `InstallHelp` | Home-screen instructions, Sending mode (Messages app vs Apple Shortcut), Light / Dark / System |
@@ -173,6 +173,7 @@ Defined in `src/lib/types.ts`. Persisted by `src/lib/storage.ts`.
   contacts: Contact[];
   createdAt: number;
   excludedIds: string[];      // people taken out of this list's Text-tab queue
+  queuedIds: string[];        // Shortcut-mode Ready to send batch; older payloads → []
 }
 ```
 
@@ -217,7 +218,7 @@ Older v2 payloads without `sendMode` or `shortcutName` still load: missing `send
 
 **v1 shape** (legacy): `{ template, placeholder, theme, seenSmsTip, contacts: Contact[] }` — no `version`, no `lists`.
 
-`parseV2` / `asContact` drop contacts that have neither name nor phone. Theme values other than `light` / `dark` / `system` become `dark`. Older v2 payloads without `customMessage` still load: a missing field means that person uses the live rendered shared template. Older lists without `excludedIds` default to `[]`. Unknown or duplicate excluded ids are dropped on load.
+`parseV2` / `asContact` drop contacts that have neither name nor phone. Theme values other than `light` / `dark` / `system` become `dark`. Older v2 payloads without `customMessage` still load: a missing field means that person uses the live rendered shared template. Older lists without `excludedIds` or `queuedIds` default to `[]`. Unknown, duplicate, sent, or excluded queued ids are dropped on load.
 
 ### Exclude from the queue
 
@@ -226,8 +227,8 @@ Older v2 payloads without `sendMode` or `shortcutName` still load: missing `send
 - Pending people are those with `messaged === false` whose id is not in `excludedIds`.
 - Excluded people appear in an **Excluded** section styled like **Sent**, with **Restore** to put them back in the queue as not-yet-sent.
 - The queue is complete when every person is sent and/or excluded. The Text tab then shows an **Everyone has been texted! 🎉** card with **Start the list over**, and keeps the Sent and Excluded lists visible underneath so people can still be reviewed or restored.
-- **Start the list over** / **Reset sent and excluded** clears both sent marks and `excludedIds`.
-- Each preset list keeps its own `excludedIds`.
+- **Start the list over** / **Reset sent, queued, and excluded** clears sent marks, `queuedIds`, and `excludedIds`.
+- Each preset list keeps its own `excludedIds` and `queuedIds`.
 
 ### Per-person message overrides
 
@@ -282,31 +283,41 @@ Saved templates in `localStorage` are left unchanged; first-name tokens are opt-
 
 iOS historically wants `&body=` (no `?`). Android wants `?body=`. Body is `encodeURIComponent`’d. Tests lock these two forms.
 
-**Apple Shortcut URL** (`buildShortcutUrl(shortcutName, phone, body)`), used when `sendMode === 'shortcut'`:
+**Apple Shortcut batch URL** (`buildShortcutBatchUrl(shortcutName, messages)`), used when `sendMode === 'shortcut'`:
 
 ```
-shortcuts://run-shortcut?name=${encodeURIComponent(name)}&input=text&text=${encodeURIComponent(JSON.stringify({ phone: normalizedPhone, body }))}
+{"messages":[{"phone":"+1...","body":"..."}, ...]}
 ```
 
 - `name` is the saved Shortcut name, or `'Text Personal Send'` if that value is blank/whitespace.
-- `phone` is `normalizePhone()`’d so international `+` numbers survive encoding.
-- The JSON payload is `{"phone":"...","body":"..."}`. `JSON.stringify` plus `encodeURIComponent` keeps multi-line bodies, emojis, and quotes intact.
-- The Shortcut is expected to **Get Dictionary from Input**, read `phone` and `body`, and **Send Message** with **Show When Run** off.
+- Each `phone` is `normalizePhone()`’d so international `+` numbers survive encoding.
+- Each `body` is that person’s `customMessage` when set, otherwise the rendered template.
+- `JSON.stringify` plus `encodeURIComponent` keeps multi-line bodies, emojis, and quotes intact.
+- If the `input=text` URL is `<= 6000` characters (`SHORTCUT_TEXT_URL_MAX_LENGTH`), launch:
+  `shortcuts://run-shortcut?name=...&input=text&text=<encodedJSON>`
+- If the batch is larger, copy the same JSON with `navigator.clipboard.writeText` and launch:
+  `shortcuts://run-shortcut?name=...&input=clipboard`
+- Both paths pass the exact same Shortcut Input. `buildShortcutUrl` is a one-message wrapper around the same schema, used by **Test Shortcut**.
+- The Shortcut is expected to **Get Dictionary from Input** → **Get Dictionary Value** `messages` → **Repeat with Each** → read `phone` and `body` from **Repeat Item** → **Send Message** with **Show When Run** off. The Install tab warns that the second Get Dictionary Value must use **Repeat Item**, not the auto-chained **Dictionary Value**.
 
-The Install tab has a **Sending mode** card (Messages app vs Apple Shortcut), an editable Shortcut name, a 4-step iPhone setup guide, and a **Test Shortcut** form that launches the Shortcut with `"Test from Text Personal"`.
+The Install tab has a **Sending mode** card (Messages app vs Apple Shortcut), an editable Shortcut name, a step-by-step iPhone setup guide, and a **Test Shortcut** form that launches the Shortcut with one message: `{"messages":[{"phone":"...","body":"Test from Text Personal"}]}`.
 
 **Queue** (`src/components/Queue.tsx`):
 
-1. Pending people are those with `messaged === false` and not in the list’s `excludedIds`, in list order.
-2. The focus card shows the current pending person (or a chosen “Up next” person via `focusId`).
+1. Pending people are those with `messaged === false` and not in the list’s `excludedIds`, in list order. In Apple Shortcut mode, people in `queuedIds` leave the review card and appear under **Ready to send**.
+2. The focus card shows the current review person (or a chosen “Up next” person via `focusId`).
 3. The **Message** box is an editable textarea. It shows that person’s `customMessage` when set, otherwise the live rendered template. Editing it saves a per-person override; **Reset to template** appears with an **Edited** pill while an override is active.
-4. **Text {name}** is an `<a href={sendHref}>`. In Messages-app mode, `sendHref` is the `sms:` URI. In Apple Shortcut mode, it is the `shortcuts://run-shortcut?...` URL. The body is `customMessage` when set, otherwise the rendered template. Clicking it sets `awaitingId` so that when the user returns, a sheet asks **“Did you send the text to {name}?”** with **Not yet** / **Mark as sent**. Shortcut mode shows **Sending via Shortcut: {name}** under the button.
-5. **Skip for now** rotates to the next pending person without changing sent flags (only shown when more than one person is pending).
-6. **Exclude** adds the current person to `excludedIds` and moves them into the Excluded section. They stay on the preset list and in All Contacts.
-7. **Mark as sent** sets `messaged: true` and `messagedAt: Date.now()` without opening Messages.
-8. Sent people can be flipped back with **Not yet**. Excluded people can be put back with **Restore**. **Reset sent and excluded** / **Start the list over** requires a confirm step and clears both sent marks and excluded ids.
-9. When nobody is left in the queue, the active contact card is replaced by **Everyone has been texted! 🎉**. The Sent and Excluded lists stay visible below that card.
-10. People without a phone cannot be texted; the primary button is disabled (“Add a phone number to text”).
+4. In Messages-app mode, **Text {name}** is an `<a href={smsHref}>`. The body is `customMessage` when set, otherwise the rendered template. Clicking it sets `awaitingId` so that when the user returns, a sheet asks **“Did you send the text to {name}?”** with **Not yet** / **Mark as sent**.
+5. In Apple Shortcut mode, the primary button is **Queue text for {name}**. It adds the current person to `queuedIds` and advances inside Text Personal. **Skip for now**, **Exclude**, **Mark as sent**, and message editing still work while reviewing. Shortcut mode shows **Sending via Shortcut: {name}** under the button.
+6. **Ready to send (N)** lists each queued person with a message snippet and **Remove**, which puts them back in the review queue. **Send all N texts via Shortcut** is available from that section for a partial batch, and from a **Ready to send N texts** card once nobody is left to review.
+7. Launching the batch sets a confirmation sheet: **“Did all N texts send?”** with **Yes, mark all N sent** (marks every queued person sent and clears `queuedIds`) and **Not yet, keep queued**.
+8. **Skip for now** rotates to the next review person without changing sent flags (only shown when more than one person is still being reviewed).
+9. **Exclude** adds the current person to `excludedIds` and moves them into the Excluded section. They stay on the preset list and in All Contacts. Excluding a queued person also drops them from `queuedIds`.
+10. **Mark as sent** sets `messaged: true` and `messagedAt: Date.now()` without opening Messages.
+11. Sent people can be flipped back with **Not yet**. Excluded people can be put back with **Restore**. **Reset sent, queued, and excluded** / **Start the list over** requires a confirm step and clears sent marks, `queuedIds`, and excluded ids.
+12. When nobody is left to review and `queuedIds` is empty, the active contact card is replaced by **Everyone has been texted! 🎉**. The Sent and Excluded lists stay visible below that card.
+13. People without a phone cannot be texted or queued; the primary button is disabled (“Add a phone number to text”).
+14. Switching back to Messages-app mode ignores the Ready to send UI and treats queued people as still pending, so they can be texted one by one with `sms:` links.
 
 The first-run SMS tip is dismissed by setting `seenSmsTip: true`.
 
@@ -317,7 +328,7 @@ The first-run SMS tip is dismissed by setting `seenSmsTip: true`.
 - **Create** — new empty list, becomes active.
 - **Rename** — trims; blank names are ignored.
 - **Delete** — empty lists delete immediately; lists with people ask for confirmation. Deleting the last list creates a fresh empty `"My list"`. Deleting the active list activates a neighbour.
-- **Switch** — only `activeListId` changes. Each list keeps its own contacts, sent/unsent progress, and excluded ids.
+- **Switch** — only `activeListId` changes. Each list keeps its own contacts, sent/unsent progress, excluded ids, and Shortcut `queuedIds`.
 - The **template and placeholder are shared** across lists.
 - Import can create a new list (default name = filename without extension, uniquified with `uniqueListName` → `"Name (2)"`, …), add to the current list, or save to **All Contacts only**.
 - Duplicate list names are allowed; ids distinguish them.
@@ -494,9 +505,9 @@ Guardrails for the next assistant or contributor:
 
 3. **Preserve iOS Safari standalone PWA ergonomics.** Keep `viewport-fit=cover`, safe-area padding, `apple-mobile-web-app-*` meta tags, apple-touch-icon, and the 430px phone column. Test Add to Home Screen in Safari, not only desktop Chrome.
 
-4. **Preserve `sms:` behavior, and keep Shortcut mode optional.** Default `sendMode` is `'sms'`. iOS: `sms:NUMBER&body=...`. Android/others: `sms:NUMBER?body=...`. Keep `isIOS()` iPadOS detection. When `sendMode` is `'shortcut'`, the Text control must remain a real `shortcuts://run-shortcut?...` link whose `text` query is URI-encoded JSON `{"phone","body"}`. Keep the return-to-app “Did you send…?” confirmation in both modes. Do not mark someone sent solely because the link was tapped.
+4. **Preserve `sms:` behavior, and keep Shortcut mode optional.** Default `sendMode` is `'sms'`. iOS: `sms:NUMBER&body=...`. Android/others: `sms:NUMBER?body=...`. Keep `isIOS()` iPadOS detection. Messages-app mode stays one-by-one. When `sendMode` is `'shortcut'`, review stays inside Text Personal; **Send all N texts via Shortcut** must launch `shortcuts://run-shortcut?...` with URI-encoded JSON `{"messages":[{"phone","body"}, ...]}` (`input=text` at `<= 6000` URL characters, otherwise clipboard + `input=clipboard`). Keep the return-to-app confirmation (**Did you send…?** in SMS mode, **Did all N texts send?** in Shortcut mode). Do not mark anyone sent solely because a link was tapped.
 
-5. **Stay client-only unless asked.** Do not add a backend, accounts, analytics/telemetry, or an SMS gateway / auto-send / bulk-send path unless the user explicitly requests it. Contact data stays in `localStorage`.
+5. **Stay client-only unless asked.** Do not add a backend, accounts, analytics/telemetry, or an SMS gateway. Shortcut-mode batch send is the user-requested path: Text Personal still never sends a text itself; Apple Shortcuts does, after the user taps **Send all**. Contact data stays in `localStorage`.
 
 6. **Imports.** Keep CSV column auto-detect + preview overrides, skip rows/contacts without phones, and vCard handling for folded lines, quoted-printable, Apple `itemN.TEL` / `X-ABLabel`, and phone-type priority. Do not require a rigid `name,phone` header.
 
@@ -519,9 +530,9 @@ Guardrails for the next assistant or contributor:
 
 ## Tests
 
-`tests/checks.ts` is a single script of named assertions (lists, v1→v2 migration, Airtable-style CSV, SMS URIs, Apple Shortcut URLs, vCard, All Contacts directory, first-name placeholders, per-person custom messages, exclude/restore, sending-mode persistence, Text-tab Shortcut rendering). `npm test` exits non-zero on failure.
+`tests/checks.ts` is a single script of named assertions (lists, v1→v2 migration, Airtable-style CSV, SMS URIs, Apple Shortcut batch URLs, Shortcut queue/unqueue, vCard, All Contacts directory, first-name placeholders, per-person custom messages, exclude/restore, sending-mode persistence, Text-tab Shortcut rendering). `npm test` exits non-zero on failure.
 
-Coverage includes: per-list progress, last-list delete, migration preference of v2 over v1, corrupt storage fallback, Airtable extra-column ignore and blank-phone skip, mobile-over-home phone headers, semicolon CSV, iOS vs Android `sms:` strings, Apple Shortcut URL encoding (newlines, emojis, quotes, international `+` numbers, blank-name fallback), Apple vCard mobile/iPhone preference, folded lines, quoted-printable, vCard 4 `tel:` URIs, v2 directory backfill, vCard/CSV re-import dedupe, All Contacts persistence after list removal, adding directory people onto a list without duplicating members, `extractFirstName` (`Last, First`, hyphenated names, empty input), first-name token rendering (`<first_name>`, `<first name>`, `<firstname>`, `{{...}}`, mixed with `<name>`, case-insensitivity), placeholder detection that treats `<first_name>` as personalized, per-person `customMessage` overrides (edit one contact without changing the template or other people, `sms:` body, reset to template, template changes, and `localStorage` persistence), exclude/restore (queue removal without deleting the contact, persistence, completion when everyone is sent or excluded, and reset), `sendMode` / `shortcutName` defaults and persistence, and Text-tab rendering that uses the Shortcut URL when Shortcut mode is active.
+Coverage includes: per-list progress, last-list delete, migration preference of v2 over v1, corrupt storage fallback, Airtable extra-column ignore and blank-phone skip, mobile-over-home phone headers, semicolon CSV, iOS vs Android `sms:` strings, Apple Shortcut batch URL encoding (one message and many, newlines, emojis, quotes, international `+` numbers, blank-name fallback, clipboard threshold), Shortcut-mode queue/unqueue, batch confirmation marking every queued person sent, switching back to `sms` mode, `queuedIds` persistence, Apple vCard mobile/iPhone preference, folded lines, quoted-printable, vCard 4 `tel:` URIs, v2 directory backfill, vCard/CSV re-import dedupe, All Contacts persistence after list removal, adding directory people onto a list without duplicating members, `extractFirstName` (`Last, First`, hyphenated names, empty input), first-name token rendering (`<first_name>`, `<first name>`, `<firstname>`, `{{...}}`, mixed with `<name>`, case-insensitivity), placeholder detection that treats `<first_name>` as personalized, per-person `customMessage` overrides (edit one contact without changing the template or other people, `sms:` body, reset to template, template changes, and `localStorage` persistence), exclude/restore (queue removal without deleting the contact, persistence, completion when everyone is sent or excluded, and reset), `sendMode` / `shortcutName` defaults and persistence, and Text-tab rendering that queues people in Shortcut mode and keeps `sms:` links in Messages-app mode.
 
 ---
 

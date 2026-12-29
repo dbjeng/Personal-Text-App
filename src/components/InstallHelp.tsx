@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { isAndroid, isIOS, isStandalone } from '../lib/platform';
-import { buildShortcutUrl, resolveShortcutName } from '../lib/sms';
+import { buildShortcutBatchUrl, resolveShortcutName } from '../lib/sms';
 import type { SendMode, ThemePreference } from '../lib/types';
 
 const TEST_SHORTCUT_BODY = 'Test from Text Personal';
@@ -29,9 +29,10 @@ export function InstallHelp({
   const activeShortcutName = resolveShortcutName(shortcutName);
   const [testPhone, setTestPhone] = useState('');
   const canTestShortcut = Boolean(testPhone.trim());
-  const testHref = canTestShortcut
-    ? buildShortcutUrl(shortcutName, testPhone, TEST_SHORTCUT_BODY)
+  const testLaunch = canTestShortcut
+    ? buildShortcutBatchUrl(shortcutName, [{ phone: testPhone, body: TEST_SHORTCUT_BODY }])
     : undefined;
+  const testHref = testLaunch?.url;
 
   return (
     <section className="page">
@@ -93,11 +94,11 @@ export function InstallHelp({
         <h2>How sending works</h2>
         {shortcutMode ? (
           <p>
-            Apple Shortcut mode runs <strong>{activeShortcutName}</strong> with the
-            number and personalized text. After you set up the shortcut once, Text
-            can send from your own number without opening the Messages compose
-            screen. You still tap Text for each person, one at a time. There is no
-            bulk send.
+            Apple Shortcut mode lets you review every person in Text Personal first.
+            Queue each note, then tap <strong>Send all</strong> once. The app launches{' '}
+            <strong>{activeShortcutName}</strong> with a JSON list of numbers and
+            personalized messages. The Shortcut sends from your own number. You
+            confirm here after you return.
           </p>
         ) : (
           <p>
@@ -153,25 +154,55 @@ export function InstallHelp({
 
             <div>
               <h3 className="shortcut-setup-title">Set up the shortcut once on iPhone</h3>
-              <ol className="steps">
+              <p className="field-hint">
+                One shortcut handles both the test below and batch sending. Follow
+                these steps exactly so Shortcuts does not auto-chain the wrong
+                variable.
+              </p>
+              <ol className="steps shortcut-steps">
                 <li>
-                  Open the <strong>Shortcuts</strong> app, tap <strong>+</strong>, and
-                  name it <strong>{activeShortcutName}</strong>.
+                  Open <strong>Shortcuts</strong>, tap <strong>+</strong>, and name it{' '}
+                  <strong>{activeShortcutName}</strong>.
                 </li>
                 <li>
-                  Add <strong>Get Dictionary from Input</strong> and set it to{' '}
-                  <strong>Shortcut Input</strong>.
+                  Add <strong>Get Dictionary from Input</strong>. Tap{' '}
+                  <strong>Input</strong> and pick <strong>Shortcut Input</strong>.
                 </li>
                 <li>
-                  Add <strong>Get Dictionary Value</strong> for key <code>phone</code>,
-                  then add another <strong>Get Dictionary Value</strong> for key{' '}
-                  <code>body</code>.
+                  Add <strong>Get Dictionary Value</strong>. Set Key to{' '}
+                  <code>messages</code> in <strong>Dictionary</strong>.
                 </li>
                 <li>
-                  Add <strong>Send Message</strong>. Set Message to the <code>body</code>{' '}
-                  value and Recipients to the <code>phone</code> value. Tap the arrow
-                  (<strong>&gt;</strong>) on Send Message and turn{' '}
-                  <strong>Show When Run</strong> off.
+                  Add <strong>Repeat with Each</strong>. Make sure it says{' '}
+                  <strong>Repeat with each item in Dictionary Value</strong>.
+                </li>
+                <li>
+                  Inside the Repeat block, add these three actions:
+                  <ol className="steps shortcut-inner-steps">
+                    <li>
+                      <strong>Get Dictionary Value</strong>: Key = <code>phone</code>,
+                      Dictionary = <strong>Repeat Item</strong>.
+                    </li>
+                    <li>
+                      <strong>Get Dictionary Value</strong>: Key = <code>body</code>,
+                      Dictionary = <strong>Repeat Item</strong>. Important: tap the
+                      blue variable and change it from <strong>Dictionary Value</strong>{' '}
+                      to <strong>Repeat Item</strong>.
+                    </li>
+                    <li>
+                      <strong>Send Message</strong>: tap <strong>Message</strong> →{' '}
+                      <strong>Select Variable</strong> → pick the{' '}
+                      <strong>Dictionary Value</strong> under <code>body</code>. Tap{' '}
+                      <strong>Recipients</strong> → <strong>Select Variable</strong> →
+                      pick the <strong>Dictionary Value</strong> under{' '}
+                      <code>phone</code>. Tap <strong>&gt;</strong> and turn{' '}
+                      <strong>Show When Run</strong> off.
+                    </li>
+                  </ol>
+                </li>
+                <li>
+                  Make sure <strong>End Repeat</strong> is at the bottom, then test
+                  with your own number below.
                 </li>
               </ol>
             </div>
@@ -179,7 +210,9 @@ export function InstallHelp({
             <div className="shortcut-test">
               <h3 className="shortcut-setup-title">Test Shortcut</h3>
               <p className="field-hint">
-                Send a harmless test message to your own number before texting a list.
+                Send a harmless test message to your own number before texting a
+                list. The test uses the same JSON format as a real batch:{' '}
+                <code>{'{"messages":[{"phone":"...","body":"Test from Text Personal"}]}'}</code>.
               </p>
               <label className="field">
                 <span className="field-label">Your phone number</span>

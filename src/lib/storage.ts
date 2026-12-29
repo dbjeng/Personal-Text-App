@@ -64,7 +64,7 @@ function asContacts(value: unknown): Contact[] {
     : [];
 }
 
-function asExcludedIds(value: unknown): string[] {
+function asIdList(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
   return value.filter((id): id is string => typeof id === 'string' && id.length > 0);
 }
@@ -77,7 +77,8 @@ function asList(value: unknown): PresetList | null {
     name: asString(record.name).trim() || 'Untitled list',
     contacts: asContacts(record.contacts),
     createdAt: typeof record.createdAt === 'number' ? record.createdAt : Date.now(),
-    excludedIds: asExcludedIds(record.excludedIds),
+    excludedIds: asIdList(record.excludedIds),
+    queuedIds: asIdList(record.queuedIds),
   });
 }
 
