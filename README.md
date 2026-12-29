@@ -2,7 +2,7 @@
 
 A phone-installable Progressive Web App for sending personalized text messages.
 
-You write a message template with a placeholder such as `<name>` or `{{name}}` for the full name, or `<first_name>` / `{{first_name}}` for a first-name greeting, keep one or more lists of people, and work through them on the Text tab. By default that opens the phone’s native Messages app **one person at a time** with their number and the filled-in message already there. You review it and tap Send yourself. On iPhone you can optionally switch **Sending mode** to **Apple Shortcut**: review each person in Text Personal, queue their note, then launch one Shortcut with the whole batch so you are not bouncing back to Shortcuts for every contact. Every person you add or import is also saved in a persistent **All Contacts** directory, so you can re-import an updated iPhone `.vcf` without creating duplicates and add people from that directory onto any preset list.
+You write a message template with a placeholder such as `<name>` or `{{name}}` for the name, or `<first_name>` / `{{first_name}}` for a first-name greeting. If a person has a nickname, it fills in automatically for those placeholders; otherwise the stored name or first name is used. `<nickname>` / `{{nickname}}` still works as an alias. Keep one or more lists of people, and work through them on the Text tab. By default that opens the phone’s native Messages app **one person at a time** with their number and the filled-in message already there. You review it and tap Send yourself. On iPhone you can optionally switch **Sending mode** to **Apple Shortcut**: review each person in Text Personal, queue their note, then launch one Shortcut with the whole batch so you are not bouncing back to Shortcuts for every contact. Every person you add or import is also saved in a persistent **All Contacts** directory, so you can re-import an updated iPhone `.vcf` without creating duplicates and add people from that directory onto any preset list.
 
 This README is written so another AI assistant or a new developer can pick up the project with no prior context. Section 8 records how the app was designed, shipped, and iterated through human–AI collaboration.
 
@@ -115,11 +115,11 @@ Personal-Text-App/
 │       ├── template.ts            # Placeholder replacement and first-name extraction
 │       ├── message.ts             # Per-person Text-tab message overrides
 │       ├── sms.ts                 # Phone normalize/display + sms: and Apple Shortcut batch URI builders
-│       ├── csv.ts                 # CSV parse, column detect, mapping, export
-│       ├── vcard.ts               # vCard 2.1 / 3.0 / 4.0 parser
+│       ├── csv.ts                 # CSV parse, column detect, mapping, export (including Nickname)
+│       ├── vcard.ts               # vCard 2.1 / 3.0 / 4.0 parser, including NICKNAME
 │       ├── platform.ts            # isIOS / isAndroid / isStandalone
 │       └── format.ts              # Initials and avatar color
-└── tests/checks.ts                # Assertion suite (lists, migration, CSV, SMS, Shortcuts, batch queue, vCard, directory, first-name templates, custom messages, exclude)
+└── tests/checks.ts                # Assertion suite (lists, migration, CSV, SMS, Shortcuts, batch queue, vCard, directory, first-name templates, nicknames, custom messages, exclude)
 ```
 
 There is **no** checked-in `manifest.webmanifest` or `sw.js`. `vite-plugin-pwa` emits `dist/manifest.webmanifest`, `dist/sw.js`, `dist/registerSW.js`, and the Workbox runtime during `npm run build`. `registerSW.js` registers `/Personal-Text-App/sw.js` with scope `/Personal-Text-App/`.
@@ -160,6 +160,7 @@ Defined in `src/lib/types.ts`. Persisted by `src/lib/storage.ts`.
   notes: string;
   messaged: boolean;
   messagedAt: number | null;  // Date.now() when marked sent
+  nickname?: string;          // optional greeting name; missing on older payloads
   customMessage?: string;     // optional per-list Text-tab override
 }
 ```
@@ -218,7 +219,7 @@ Older v2 payloads without `sendMode` or `shortcutName` still load: missing `send
 
 **v1 shape** (legacy): `{ template, placeholder, theme, seenSmsTip, contacts: Contact[] }` — no `version`, no `lists`.
 
-`parseV2` / `asContact` drop contacts that have neither name nor phone. Theme values other than `light` / `dark` / `system` become `dark`. Older v2 payloads without `customMessage` still load: a missing field means that person uses the live rendered shared template. Older lists without `excludedIds` or `queuedIds` default to `[]`. Unknown, duplicate, sent, or excluded queued ids are dropped on load.
+`parseV2` / `asContact` drop contacts that have neither name nor phone. Theme values other than `light` / `dark` / `system` become `dark`. Older v2 payloads without `customMessage` still load: a missing field means that person uses the live rendered shared template. Older payloads without `nickname` still load: a missing or blank nickname is treated as unset. Older lists without `excludedIds` or `queuedIds` default to `[]`. Unknown, duplicate, sent, or excluded queued ids are dropped on load.
 
 ### Exclude from the queue
 
@@ -234,7 +235,7 @@ Older v2 payloads without `sendMode` or `shortcutName` still load: missing `send
 
 On the **Text** tab the message box is editable. Editing it saves `customMessage` on **that list contact only**. The shared `AppData.template` is never rewritten, and everyone else in the queue keeps using the live rendered template.
 
-- When `customMessage` is unset (`undefined`), the Text tab and the `sms:` link use `personalize(template, name, placeholder)`.
+- When `customMessage` is unset (`undefined`), the Text tab and the `sms:` link use `personalize(template, name, placeholder, nickname)`.
 - When the user edits the message, that text is stored on the contact and persisted in `localStorage` (`text-personal:v2`), so skipping, switching tabs, or reopening the app keeps the customized note.
 - If the edited text exactly equals the live rendered template, `customMessage` is cleared.
 - **Reset to template** clears `customMessage` for that person and restores the live rendered template.
@@ -243,17 +244,18 @@ On the **Text** tab the message box is editable. Editing it saves `customMessage
 
 ### Template & placeholder engine
 
-`src/lib/template.ts` → `personalize(template, name, placeholder = 'name')`.
+`src/lib/template.ts` → `personalize(template, name, placeholder = 'name', nickname = '')`.
 
-- Replaces both `<placeholder>` and `{{placeholder}}` with the stored full name.
-- Also replaces first-name tokens: `<first_name>`, `<first name>`, `<firstname>`, `{{first_name}}`, `{{first name}}`, and `{{firstname}}`.
+- Replaces both `<placeholder>` and `{{placeholder}}` with `contact.nickname.trim()` when that nickname is non-empty, otherwise with the stored full name.
+- Also replaces first-name tokens: `<first_name>`, `<first name>`, `<firstname>`, `{{first_name}}`, `{{first name}}`, and `{{firstname}}`. Those tokens use the trimmed nickname when present, otherwise `extractFirstName(contact.name)`.
+- `<nickname>` and `{{nickname}}` remain supported as an alias with the same nickname → first-name fallback, so an older or hand-typed nickname token still works.
 - Matching is **case-insensitive** (`gi`).
 - Optional whitespace inside the delimiters is allowed: `< name >`, `{{ NAME }}`, `< first_name >`.
 - The placeholder word is regex-escaped. Empty/whitespace placeholder falls back to `name`.
 - First-name tokens are built in and stay available even when the user changes the placeholder word.
-- The Template tab lets the user change the placeholder word (stored as `AppData.placeholder`) and insert `<first_name>` or the current full-name token with one-tap chips.
-- `templateHasPlaceholder(template, placeholder)` treats a template as personalized when it contains the full-name placeholder **or** any first-name token, so a `<first_name>`-only message is not flagged as missing a placeholder.
-- Live preview on the Template tab uses the first contact in the active list when that name is a full name, otherwise the sample full name `"Maya Lin"`, so `<first_name>` and `<name>` render differently.
+- The Template tab lets the user change the placeholder word (stored as `AppData.placeholder`) and insert `<first_name>` or the current name token with one-tap chips. A short note says: **If a person has a nickname, it fills in automatically.**
+- `templateHasPlaceholder(template, placeholder)` treats a template as personalized when it contains the full-name placeholder, any first-name token, **or** a nickname token, so a `<first_name>`-only or `<nickname>`-only message is not flagged as missing a placeholder.
+- Live preview on the Template tab uses the first contact in the active list when that name is a full name, otherwise the sample full name `"Maya Lin"`, so `<first_name>` and `<name>` render differently when no nickname is set. If that contact has a nickname, the preview fills that nickname in automatically.
 
 **First-name extraction** (`extractFirstName(name)`):
 
@@ -261,7 +263,7 @@ On the **Text** tab the message box is editable. Editing it saves `customMessage
 - `"Last, First"` format: `"Chen, Sarah"` or `"Chen, Sarah Marie"` → `"Sarah"`.
 - Otherwise the first whitespace-delimited token: `"Sarah Chen"` → `"Sarah"`, `"Mary-Jane Watson"` → `"Mary-Jane"`, `"Sarah"` → `"Sarah"`.
 
-Example: template `Hi <NAME> and {{name}}` with name `Maya` becomes `Hi Maya and Maya`. Template `Hey <first_name>!` with name `Maya Lin` becomes `Hey Maya!`.
+Example: template `Hi <NAME> and {{name}}` with name `Maya` becomes `Hi Maya and Maya`. Template `Hey <first_name>!` with name `Maya Lin` becomes `Hey Maya!`. If `Sarah Chen` has nickname `Sare`, both `Hi <name>` and `Hey <first_name>!` become `Hi Sare` / `Hey Sare!`. With no nickname, those templates use `Sarah Chen` and `Sarah`.
 
 Saved templates in `localStorage` are left unchanged; first-name tokens are opt-in.
 
@@ -338,16 +340,16 @@ The first-run SMS tip is dismissed by setting `seenSmsTip: true`.
 
 People tab has a segmented control: **This List** vs **All Contacts** (with counts). The bottom tab bar stays four tabs.
 
-**This List** is the existing per-list editor (add, edit, delete, sent marks, search, import, export).
+**This List** is the existing per-list editor (add, edit, delete, sent marks, search, import, export). Search matches name, nickname, phone, and notes. When a nickname is saved, contact rows show it as `Sarah Chen · "Sare"`.
 
 **All Contacts** (`src/components/AllContacts.tsx`):
 
-- Search by name, phone, or notes.
+- Search by name, nickname, phone, or notes.
 - **Import CSV / .vcf** defaults the preview destination to All Contacts only. The preview sheet still offers “create a new preset list”, “add to the current list”, and “All Contacts only”.
-- Re-import (for example an updated iPhone `All Contacts.vcf`) upserts by phone: new people are added, existing people get non-empty name/phone/notes updates, and duplicates are not created. The banner reports how many were new vs already saved / updated.
+- Re-import (for example an updated iPhone `All Contacts.vcf`) upserts by phone: new people are added, existing people get non-empty name/phone/notes/nickname updates, and duplicates are not created. A re-import with no nickname keeps the saved nickname. Editing a contact in the modal can still clear a nickname. The banner reports how many were new vs already saved / updated.
 - Checkboxes plus a sticky **Add to list** / **Clear** bar, or a per-row **Add to list** button. Targets: the active list, another existing list, or a new list. People already on the target list are skipped.
 - Add / edit / delete (confirm) a directory person. Editing updates matching people on preset lists. Deleting from All Contacts also removes that phone from every list, so the next load does not put them back.
-- Export writes `All Contacts.csv` (`name,phone,notes`).
+- Export writes `All Contacts.csv` (`name,phone,notes,nickname`).
 
 The PWA cannot read the phone address book directly. After you add people on the iPhone, export Contacts again and import the new `.vcf`. Re-import is safe: All Contacts keeps one row per phone number.
 
@@ -364,11 +366,12 @@ People tab → **Import CSV / .vcf**. File input accepts `.csv,.vcf,.vcard,text/
    - Phone: header score — mobile/cell/cellphone/sms/text = 5, phone/telephone/tel/whatsapp = 4, number/phone number/contact number = 3. Headers about type/carrier/opt/consent/verified/status/country code score 0. Tie-break by how phone-like the values are (`looksLikePhone`: 7–15 digits, no letters except a trailing extension, not an ISO date). If the header match is weak (`bestRatio < 0.3`) or missing, sniff columns whose values are ≥ 60% phone-like.
    - Name: prefer a full-name header (`name`, `full name`, `contact name`, …) when that column has values **or** there is no first-name column. Otherwise use First + Last (`first name` / `firstname` / `given name` / … and `last name` / `surname` / …). If no header match, sniff the first non-phone column whose values look like names.
    - Notes: `note(s)`, `comment(s)`, `memo`, `remark(s)`.
-5. **Import Preview sheet** lets the user override name mode (one column vs first + last), phone column, optional notes column, and destination (new list vs current list vs All Contacts only). Preview shows the first three mapped people.
+   - Nickname (optional): `nickname`, `nick`, `nick name`, `preferred name`, `preferred`, `goes by`, `short name`, `alias`. If `preferred name` is the only name-like column, it stays the name column instead of being treated as a nickname.
+5. **Import Preview sheet** lets the user override name mode (one column vs first + last), phone column, optional notes column, optional nickname column, and destination (new list vs current list vs All Contacts only). Preview shows the first three mapped people, including nicknames when present.
 6. **Rows without a phone are skipped.** Extra columns (Airtable Record ID, Email, Status, City, Tags, …) are ignored; the sheet reports how many columns were ignored.
 7. Phones are stored **as written** in the file; normalization happens later when building the `sms:` link.
 
-Export writes `name,phone,notes` CSV named after the current list, or `All Contacts.csv` from the All Contacts view.
+Export writes `name,phone,notes,nickname` CSV named after the current list, or `All Contacts.csv` from the All Contacts view.
 
 Imported people are upserted into `directory` even when the destination is a preset list. Adding to a list skips phones already on that list.
 
@@ -384,6 +387,7 @@ Parser supports vCard **2.1, 3.0, and 4.0**:
 - vCard 4 `tel:` URIs and percent-encoding.
 - Escapes: `\n`, `\,`, `\;`, `\\`.
 - Name: `FN`, else structured `N` (prefix given additional family suffix), else `ORG`.
+- Nickname from `NICKNAME`, including Apple `itemN.NICKNAME`. Folded lines, quoted-printable / UTF-8, and `\,` / `\n` unescaping are handled. If the value is comma-separated, the first non-empty trimmed nickname is kept.
 - Notes from `NOTE`.
 - **Phone-type priority** (`scorePhone`): `iphone` 50, `cell`/`mobile` 40, unlabeled 10, `home`/`work` 5, `fax` 0. `pref` adds 5. Non-fax numbers are preferred; a fax-only contact is still imported. Numbers need at least 3 digits.
 - Contacts with no usable phone are skipped and counted in the preview.
@@ -509,7 +513,7 @@ Guardrails for the next assistant or contributor:
 
 5. **Stay client-only unless asked.** Do not add a backend, accounts, analytics/telemetry, or an SMS gateway. Shortcut-mode batch send is the user-requested path: Text Personal still never sends a text itself; Apple Shortcuts does, after the user taps **Send all**. Contact data stays in `localStorage`.
 
-6. **Imports.** Keep CSV column auto-detect + preview overrides, skip rows/contacts without phones, and vCard handling for folded lines, quoted-printable, Apple `itemN.TEL` / `X-ABLabel`, and phone-type priority. Do not require a rigid `name,phone` header.
+6. **Imports.** Keep CSV column auto-detect + preview overrides (including optional Nickname), skip rows/contacts without phones, and vCard handling for folded lines, quoted-printable, Apple `itemN.TEL` / `itemN.NICKNAME` / `X-ABLabel`, and phone-type priority. Do not require a rigid `name,phone` header.
 
 7. **Theme.** New users default to dark Slate Blue. Keep the Install-tab System / Light / Dark control and `theme-color` sync. If you change palette tokens, update `src/index.css`, `index.html` theme-color, the VitePWA manifest colors, and the icon generator together.
 
@@ -558,6 +562,7 @@ Dates below follow the repository’s Pacific commit and merge timestamps. Test 
 | Dec 29, 2026 | Shortcut review-then-batch-send ([PR #9](https://github.com/dbjeng/Personal-Text-App/pull/9)) | One-person Shortcut launches forced an app switch for every contact. Shortcut mode now queues people in Text Personal (`queuedIds`), then **Send all N texts via Shortcut** launches once with `{"messages":[{"phone","body"}, ...]}`. URLs at or under 6,000 characters use `input=text`; longer batches copy the JSON and launch `input=clipboard`. The Install setup guide was rewritten so Shortcuts does not auto-chain the wrong variable. Messages-app mode stayed one-by-one. | `npm test` — 330 passed. `npm run lint`. `npm run build`. Headless Chrome at 390×844. |
 | Dec 29, 2026 | Development history log ([PR #10](https://github.com/dbjeng/Personal-Text-App/pull/10)) | Added this section so the repository keeps a dated record of product decisions, pull requests, and verification. Future feature, UX, and bug-fix PRs should append a row here. | `npm test` — 330 passed. `npm run build`. README-only change. |
 | Dec 29, 2026 | Clearer Apple Shortcut setup guide ([PR #11](https://github.com/dbjeng/Personal-Text-App/pull/11)) | After live iPhone Shortcuts testing, the Install tab guide was rewritten so the finished shortcut is easier to match on the first try. The long numbered steps became a brief create-and-add-6-actions line, an indented visual block blueprint using the on-screen Shortcuts wording and Slate Blue variable pills, and a **Watch out for 3 Shortcuts quirks** callout for `Repeat Item`, Select Variable, and **Show When Run**. | `npm test` — 344 passed. `npm run lint`. `npm run build`. Headless Chrome at 390×844, Slate Blue dark mode. |
+| Dec 29, 2026 | Importable and editable nicknames ([PR #12](https://github.com/dbjeng/Personal-Text-App/pull/12)) | People often go by a nickname that is not their legal first name. Contacts now store an optional `nickname` on preset lists and All Contacts, imported from iPhone `.vcf` `NICKNAME` and from CSV/Airtable nickname columns, editable in the Add/Edit modal, and searchable. Templates keep the existing `<name>` and `<first_name>` chips; a saved nickname fills those placeholders automatically, and `<nickname>` remains an alias with a first-name fallback. | `npm test` — 413 passed. `npm run lint`. `npm run build`. Headless Chrome at 390×844, Slate Blue dark mode. |
 
 When a later pull request changes behavior, append a row here with the date, PR link, motivation, and the `npm test` / build / viewport checks that were run.
 
@@ -565,9 +570,9 @@ When a later pull request changes behavior, append a row here with the date, PR 
 
 ## Tests
 
-`tests/checks.ts` is a single script of named assertions (lists, v1→v2 migration, Airtable-style CSV, SMS URIs, Apple Shortcut batch URLs, Shortcut queue/unqueue, vCard, All Contacts directory, first-name placeholders, per-person custom messages, exclude/restore, sending-mode persistence, Text-tab Shortcut rendering). `npm test` exits non-zero on failure.
+`tests/checks.ts` is a single script of named assertions (lists, v1→v2 migration, Airtable-style CSV, SMS URIs, Apple Shortcut batch URLs, Shortcut queue/unqueue, vCard, All Contacts directory, first-name placeholders, nicknames, per-person custom messages, exclude/restore, sending-mode persistence, Text-tab Shortcut rendering). `npm test` exits non-zero on failure.
 
-Coverage includes: per-list progress, last-list delete, migration preference of v2 over v1, corrupt storage fallback, Airtable extra-column ignore and blank-phone skip, mobile-over-home phone headers, semicolon CSV, iOS vs Android `sms:` strings, Apple Shortcut batch URL encoding (one message and many, newlines, emojis, quotes, international `+` numbers, blank-name fallback, clipboard threshold), Shortcut-mode queue/unqueue, batch confirmation marking every queued person sent, switching back to `sms` mode, `queuedIds` persistence, Apple vCard mobile/iPhone preference, folded lines, quoted-printable, vCard 4 `tel:` URIs, v2 directory backfill, vCard/CSV re-import dedupe, All Contacts persistence after list removal, adding directory people onto a list without duplicating members, `extractFirstName` (`Last, First`, hyphenated names, empty input), first-name token rendering (`<first_name>`, `<first name>`, `<firstname>`, `{{...}}`, mixed with `<name>`, case-insensitivity), placeholder detection that treats `<first_name>` as personalized, per-person `customMessage` overrides (edit one contact without changing the template or other people, `sms:` body, reset to template, template changes, and `localStorage` persistence), exclude/restore (queue removal without deleting the contact, persistence, completion when everyone is sent or excluded, and reset), `sendMode` / `shortcutName` defaults and persistence, Text-tab rendering that queues people in Shortcut mode and keeps `sms:` links in Messages-app mode, and Install-tab rendering of the Shortcut finished-block blueprint and quirks callout.
+Coverage includes: per-list progress, last-list delete, migration preference of v2 over v1, corrupt storage fallback, Airtable extra-column ignore and blank-phone skip, mobile-over-home phone headers, semicolon CSV, iOS vs Android `sms:` strings, Apple Shortcut batch URL encoding (one message and many, newlines, emojis, quotes, international `+` numbers, blank-name fallback, clipboard threshold), Shortcut-mode queue/unqueue, batch confirmation marking every queued person sent, switching back to `sms` mode, `queuedIds` persistence, Apple vCard mobile/iPhone preference, folded lines, quoted-printable, vCard 4 `tel:` URIs, vCard `NICKNAME` (including `itemN.NICKNAME`, folded lines, quoted-printable, and comma-separated values), CSV nickname column auto-detect and export, v2 directory backfill, vCard/CSV re-import dedupe, All Contacts nickname preservation on re-import and explicit clearing on edit, All Contacts persistence after list removal, adding directory people onto a list without duplicating members, `extractFirstName` (`Last, First`, hyphenated names, empty input), first-name token rendering (`<first_name>`, `<first name>`, `<firstname>`, `{{...}}`, mixed with `<name>`, case-insensitivity), automatic nickname fill-in for `<name>` and `<first_name>`, `<nickname>` alias rendering with a saved nickname and first-name fallback, placeholder detection that treats `<first_name>` and `<nickname>` as personalized, nickname `localStorage` persistence, per-person `customMessage` overrides (edit one contact without changing the template or other people, `sms:` body, reset to template, template changes, and `localStorage` persistence), exclude/restore (queue removal without deleting the contact, persistence, completion when everyone is sent or excluded, and reset), `sendMode` / `shortcutName` defaults and persistence, Text-tab rendering that queues people in Shortcut mode and keeps `sms:` links in Messages-app mode, and Install-tab rendering of the Shortcut finished-block blueprint and quirks callout.
 
 ---
 

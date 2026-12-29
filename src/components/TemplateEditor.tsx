@@ -8,6 +8,7 @@ type Props = {
   template: string;
   placeholder: string;
   previewName: string;
+  previewNickname?: string;
   onTemplateChange: (value: string) => void;
   onPlaceholderChange: (value: string) => void;
 };
@@ -16,11 +17,12 @@ export function TemplateEditor({
   template,
   placeholder,
   previewName,
+  previewNickname = '',
   onTemplateChange,
   onPlaceholderChange,
 }: Props) {
   const token = placeholder.trim() || 'name';
-  const preview = personalize(template, previewName, token);
+  const preview = personalize(template, previewName, token, previewNickname);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const selectionRef = useRef({ start: 0, end: 0 });
   const placedCursorRef = useRef(false);
@@ -93,8 +95,9 @@ export function TemplateEditor({
         />
         <span id="placeholder-help" className="field-hint">
           Use <code>{`<${token}>`}</code> or <code>{`{{${token}}}`}</code> for the
-          full name, or <code>{'<first_name>'}</code> / <code>{'{{first_name}}'}</code>{' '}
-          for just the first name. Matching is case-insensitive, so{' '}
+          name, or <code>{'<first_name>'}</code> / <code>{'{{first_name}}'}</code>{' '}
+          for a first-name greeting. If a person has a nickname, it fills in
+          automatically. Matching is case-insensitive, so{' '}
           <code>{`<${token}>`}</code> and <code>{`<${token.toUpperCase()}>`}</code> both
           work.
         </span>
@@ -148,8 +151,14 @@ export function TemplateEditor({
       </div>
 
       <div className="preview-card">
-        <div className="preview-label">Live preview for {previewName}</div>
+        <div className="preview-label">
+          Live preview for {previewName}
+          {previewNickname.trim() ? ` · "${previewNickname.trim()}"` : ''}
+        </div>
         <pre className="preview-body">{preview || 'Your message will show up here.'}</pre>
+        <p className="field-hint nickname-fallback-note">
+          If a person has a nickname, it fills in automatically.
+        </p>
       </div>
     </section>
   );

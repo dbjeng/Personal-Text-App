@@ -8,11 +8,11 @@ export function hasCustomMessage(contact: Contact): boolean {
 
 /** Live shared-template text for one person, with placeholders filled in. */
 export function renderedTemplateMessage(
-  contact: Pick<Contact, 'name'>,
+  contact: Pick<Contact, 'name' | 'nickname'>,
   template: string,
   placeholder: string,
 ): string {
-  return personalize(template, contact.name, placeholder);
+  return personalize(template, contact.name, placeholder, contact.nickname ?? '');
 }
 
 /**

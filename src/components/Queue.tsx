@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { avatarColor, initials, messageSnippet } from '../lib/format';
+import { avatarColor, formatContactLabel, initials, messageSnippet } from '../lib/format';
 import { hasCustomMessage, messageForContact } from '../lib/message';
 import { isIOS } from '../lib/platform';
 import {
@@ -335,7 +335,7 @@ export function Queue({
               {initials(current.name)}
             </span>
             <div>
-              <h2 className="focus-name">{current.name || 'Untitled'}</h2>
+              <h2 className="focus-name">{formatContactLabel(current.name, current.nickname)}</h2>
               <p className="person-meta">
                 {current.phone ? formatPhoneDisplay(current.phone) : 'Add a phone number first'}
               </p>
@@ -443,7 +443,7 @@ export function Queue({
                       {initials(contact.name)}
                     </span>
                     <span className="person-copy">
-                      <span className="person-name">{contact.name || 'Untitled'}</span>
+                      <span className="person-name">{formatContactLabel(contact.name, contact.nickname)}</span>
                       <span className="person-meta">
                         {contact.phone ? formatPhoneDisplay(contact.phone) : 'No phone number'}
                       </span>
@@ -466,7 +466,7 @@ export function Queue({
                 <li key={contact.id} className="person-row queued-row">
                   <span className="person-copy">
                     <span className="person-name">
-                      {contact.name || 'Untitled'}
+                      {formatContactLabel(contact.name, contact.nickname)}
                       <span className="pill pill-queued">Queued</span>
                     </span>
                     <span className="person-meta queued-snippet">{messageSnippet(body)}</span>
@@ -507,7 +507,7 @@ export function Queue({
               <li key={contact.id} className="person-row">
                 <span className="person-copy">
                   <span className="person-name">
-                    {contact.name}
+                    {formatContactLabel(contact.name, contact.nickname)}
                     <span className="pill pill-sent">Sent</span>
                   </span>
                 </span>
@@ -534,7 +534,7 @@ export function Queue({
               <li key={contact.id} className="person-row">
                 <span className="person-copy">
                   <span className="person-name">
-                    {contact.name}
+                    {formatContactLabel(contact.name, contact.nickname)}
                     <span className="pill pill-excluded">Excluded</span>
                   </span>
                 </span>

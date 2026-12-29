@@ -9,6 +9,9 @@ export const SAMPLE_TEMPLATE_PREVIEW_NAME = 'Maya Lin';
 /** Built-in first-name tokens, independent of the user's full-name placeholder word. */
 export const FIRST_NAME_PLACEHOLDERS = ['first_name', 'first name', 'firstname'] as const;
 
+/** Built-in nickname tokens. Empty nicknames fall back to the extracted first name. */
+export const NICKNAME_PLACEHOLDERS = ['nickname'] as const;
+
 /**
  * Pull a greeting first name out of a stored contact name.
  * Empty / whitespace-only names return `""`.
@@ -49,11 +52,33 @@ export function looksLikeFullName(name: string): boolean {
  * `<name>` render differently.
  */
 export function templatePreviewName(contacts: { name: string }[]): string {
+  return templatePreviewContact(contacts).name;
+}
+
+/** Preview person for the Template tab, including nickname when the list has one. */
+export function templatePreviewContact(
+  contacts: { name: string; nickname?: string }[],
+): { name: string; nickname: string } {
   const firstNamed = contacts.find((contact) => contact.name.trim());
   if (firstNamed && looksLikeFullName(firstNamed.name)) {
-    return firstNamed.name.trim();
+    return {
+      name: firstNamed.name.trim(),
+      nickname: firstNamed.nickname?.trim() ?? '',
+    };
   }
-  return SAMPLE_TEMPLATE_PREVIEW_NAME;
+  return { name: SAMPLE_TEMPLATE_PREVIEW_NAME, nickname: '' };
+}
+
+/** Nickname if present, otherwise the extracted first name. */
+export function nicknameOrFirstName(name: string, nickname?: string): string {
+  const nick = nickname?.trim() ?? '';
+  return nick || extractFirstName(name);
+}
+
+/** Nickname if present, otherwise the stored full name. */
+export function nicknameOrFullName(name: string, nickname?: string): string {
+  const nick = nickname?.trim() ?? '';
+  return nick || name;
 }
 
 function tokenSource(token: string): string {
@@ -81,8 +106,9 @@ function templateHasToken(template: string, token: string): boolean {
 }
 
 /**
- * True when the template contains a full-name placeholder or a built-in
- * first-name token, so a `<first_name>`-only message still counts as personalized.
+ * True when the template contains a full-name placeholder, a built-in
+ * first-name token, or a nickname token, so a `<nickname>`-only message still
+ * counts as personalized.
  */
 export function templateHasPlaceholder(
   template: string,
@@ -90,26 +116,33 @@ export function templateHasPlaceholder(
 ): boolean {
   const fullNameToken = placeholder.trim() || 'name';
   if (templateHasToken(template, fullNameToken)) return true;
-  return FIRST_NAME_PLACEHOLDERS.some((token) => templateHasToken(template, token));
+  if (FIRST_NAME_PLACEHOLDERS.some((token) => templateHasToken(template, token))) return true;
+  return NICKNAME_PLACEHOLDERS.some((token) => templateHasToken(template, token));
 }
 
 /**
  * Fill a message template with a person's name.
- * Replaces first-name tokens (`<first_name>`, `<first name>`, `<firstname>`,
- * and the `{{...}}` forms) with the extracted first name, then replaces both
- * `<placeholder>` and `{{placeholder}}` with the full name. Matching is
- * case-insensitive and allows optional whitespace inside the delimiters.
+ * When a nickname is present, full-name placeholders (`<name>` / custom word),
+ * first-name tokens, and `<nickname>` aliases all use that trimmed nickname.
+ * Otherwise full-name placeholders use the stored name, and first-name /
+ * nickname tokens use `extractFirstName(name)`. Matching is case-insensitive
+ * and allows optional whitespace inside the delimiters.
  */
 export function personalize(
   template: string,
   name: string,
   placeholder = 'name',
+  nickname = '',
 ): string {
-  const firstName = extractFirstName(name);
+  const greeting = nicknameOrFirstName(name, nickname);
+  const displayName = nicknameOrFullName(name, nickname);
   let result = template;
+  for (const token of NICKNAME_PLACEHOLDERS) {
+    result = replaceTokens(result, token, greeting);
+  }
   for (const token of FIRST_NAME_PLACEHOLDERS) {
-    result = replaceTokens(result, token, firstName);
+    result = replaceTokens(result, token, greeting);
   }
   const fullNameToken = placeholder.trim() || 'name';
-  return replaceTokens(result, fullNameToken, name);
+  return replaceTokens(result, fullNameToken, displayName);
 }

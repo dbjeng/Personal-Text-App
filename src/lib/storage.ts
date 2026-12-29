@@ -8,6 +8,7 @@ import {
   STORAGE_KEY,
   emptyData,
   newList,
+  normalizedNickname,
   type AppData,
   type Contact,
   type PresetList,
@@ -55,6 +56,8 @@ function asContact(value: unknown): Contact | null {
   if (typeof record.customMessage === 'string') {
     contact.customMessage = record.customMessage;
   }
+  const nickname = normalizedNickname(record.nickname);
+  if (nickname) contact.nickname = nickname;
   return contact;
 }
 

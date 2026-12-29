@@ -2,6 +2,7 @@ export interface CsvContact {
   name: string;
   phone: string;
   notes: string;
+  nickname: string;
 }
 
 export interface CsvTable {
@@ -25,6 +26,8 @@ export interface ColumnMapping {
   phoneColumn: number | null;
   /** null means no notes column. */
   notesColumn: number | null;
+  /** null means no nickname column. */
+  nicknameColumn: number | null;
 }
 
 export interface ImportResult {
@@ -165,6 +168,17 @@ const LAST_NAME_HEADERS = [
 
 const NOTES_HEADERS = [/^notes?$/, /^comments?$/, /^memo$/, /^remarks?$/];
 
+const NICKNAME_HEADERS = [
+  /^nickname$/,
+  /^nick name$/,
+  /^nick$/,
+  /^preferred name$/,
+  /^preferred$/,
+  /^goes by$/,
+  /^short name$/,
+  /^alias$/,
+];
+
 /** Higher score = better phone column. 0 = not a phone header. */
 export function phoneHeaderScore(header: string): number {
   const h = normalizeHeader(header);
@@ -189,6 +203,7 @@ function headerLooksKnown(header: string): boolean {
     FIRST_NAME_HEADERS.some((p) => p.test(h)) ||
     LAST_NAME_HEADERS.some((p) => p.test(h)) ||
     NOTES_HEADERS.some((p) => p.test(h)) ||
+    NICKNAME_HEADERS.some((p) => p.test(h)) ||
     phoneHeaderScore(h) > 0
   );
 }
@@ -250,7 +265,7 @@ function nameLikeRatio(rows: string[][], column: number): number {
   return nonEmpty === 0 ? 0 : nameLike / nonEmpty;
 }
 
-/** Guess the best mapping of columns to name, phone, and notes. */
+/** Guess the best mapping of columns to name, phone, notes, and nickname. */
 export function detectMapping(table: CsvTable): ColumnMapping {
   const normalized = table.headers.map(normalizeHeader);
   const columnCount = table.headers.length;
@@ -298,6 +313,7 @@ export function detectMapping(table: CsvTable): ColumnMapping {
     lastNameColumn: lastName,
     phoneColumn,
     notesColumn: table.hasHeader ? findHeader(normalized, NOTES_HEADERS) : null,
+    nicknameColumn: table.hasHeader ? findHeader(normalized, NICKNAME_HEADERS) : null,
   };
 
   const columnHasValues = (column: number | null) =>
@@ -312,7 +328,7 @@ export function detectMapping(table: CsvTable): ColumnMapping {
   } else {
     // Sniff: first column (not the phone) whose values look like names.
     for (let i = 0; i < columnCount; i++) {
-      if (i === phoneColumn) continue;
+      if (i === phoneColumn || i === mapping.nicknameColumn) continue;
       if (nameLikeRatio(table.rows, i) >= 0.6) {
         mapping = { ...mapping, nameMode: 'single', nameColumn: i };
         break;
@@ -322,6 +338,15 @@ export function detectMapping(table: CsvTable): ColumnMapping {
 
   if (mapping.notesColumn === phoneColumn || mapping.notesColumn === mapping.nameColumn) {
     mapping.notesColumn = null;
+  }
+  if (
+    mapping.nicknameColumn === phoneColumn ||
+    mapping.nicknameColumn === mapping.nameColumn ||
+    mapping.nicknameColumn === mapping.firstNameColumn ||
+    mapping.nicknameColumn === mapping.lastNameColumn ||
+    mapping.nicknameColumn === mapping.notesColumn
+  ) {
+    mapping.nicknameColumn = null;
   }
   return mapping;
 }
@@ -336,6 +361,7 @@ export function usedColumns(mapping: ColumnMapping): number[] {
   }
   if (mapping.phoneColumn !== null) used.add(mapping.phoneColumn);
   if (mapping.notesColumn !== null) used.add(mapping.notesColumn);
+  if (mapping.nicknameColumn !== null) used.add(mapping.nicknameColumn);
   return [...used].sort((a, b) => a - b);
 }
 
@@ -363,12 +389,13 @@ export function applyMapping(table: CsvTable, mapping: ColumnMapping): ImportRes
     const name = rowName(row, mapping);
     const phone = cell(row, mapping.phoneColumn);
     const notes = cell(row, mapping.notesColumn);
+    const nickname = cell(row, mapping.nicknameColumn);
     if (!phone) {
-      if (!name && !notes) skippedEmpty += 1;
+      if (!name && !notes && !nickname) skippedEmpty += 1;
       else skippedNoPhone += 1;
       continue;
     }
-    contacts.push({ name, phone, notes });
+    contacts.push({ name, phone, notes, nickname });
   }
 
   const used = usedColumns(mapping);
@@ -403,11 +430,11 @@ function escapeCsv(value: string): string {
 }
 
 export function contactsToCsv(
-  contacts: { name: string; phone: string; notes: string }[],
+  contacts: { name: string; phone: string; notes: string; nickname?: string }[],
 ): string {
-  const header = 'name,phone,notes';
+  const header = 'name,phone,notes,nickname';
   const rows = contacts.map((contact) =>
-    [contact.name, contact.phone, contact.notes].map(escapeCsv).join(','),
+    [contact.name, contact.phone, contact.notes, contact.nickname ?? ''].map(escapeCsv).join(','),
   );
   return [header, ...rows].join('\n');
 }

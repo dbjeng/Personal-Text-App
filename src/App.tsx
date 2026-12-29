@@ -12,6 +12,7 @@ import {
   contactsNotAlreadyOnList,
   formatDirectoryImportSummary,
   removeDirectoryContact,
+  setDirectoryNickname,
   updateDirectoryContact,
   upsertAppDirectory,
 } from './lib/directory';
@@ -33,7 +34,7 @@ import {
 } from './lib/lists';
 import { resetContactMessage, setContactMessage } from './lib/message';
 import { loadData, saveData } from './lib/storage';
-import { templatePreviewName } from './lib/template';
+import { templatePreviewContact } from './lib/template';
 import {
   activeList,
   newContact,
@@ -130,7 +131,7 @@ export default function App() {
   const list = activeList(data);
   const contacts = list.contacts;
 
-  const previewName = templatePreviewName(contacts);
+  const previewContact = templatePreviewContact(contacts);
 
   function update(partial: Partial<AppData>) {
     setData((current) => ({ ...current, ...partial }));
@@ -138,6 +139,13 @@ export default function App() {
 
   function setContacts(next: Contact[]) {
     setData((current) => upsertAppDirectory(setActiveContacts(current, next), next).data);
+  }
+
+  function saveEditedContact(next: Contact[], saved: Contact) {
+    setData((current) => {
+      const upserted = upsertAppDirectory(setActiveContacts(current, next), next).data;
+      return setDirectoryNickname(upserted, saved);
+    });
   }
 
   function markMessaged(id: string, messaged: boolean) {
@@ -220,11 +228,14 @@ export default function App() {
     return `Added ${count} to “${target.name}”.${skippedBit} ${summary}`;
   }
 
-  function handleDirectoryAdd(person: Pick<Contact, 'name' | 'phone' | 'notes'>) {
+  function handleDirectoryAdd(person: Pick<Contact, 'name' | 'phone' | 'notes' | 'nickname'>) {
     setData((current) => upsertAppDirectory(current, [person]).data);
   }
 
-  function handleDirectoryEdit(id: string, person: Pick<Contact, 'name' | 'phone' | 'notes'>) {
+  function handleDirectoryEdit(
+    id: string,
+    person: Pick<Contact, 'name' | 'phone' | 'notes' | 'nickname'>,
+  ) {
     setData((current) => updateDirectoryContact(current, id, person));
   }
 
@@ -236,7 +247,12 @@ export default function App() {
     if (target.kind === 'new') {
       const selected = data.directory.filter((contact) => contactIds.includes(contact.id));
       const copies = selected.map((contact) =>
-        newContact({ name: contact.name, phone: contact.phone, notes: contact.notes }),
+        newContact({
+          name: contact.name,
+          phone: contact.phone,
+          notes: contact.notes,
+          nickname: contact.nickname,
+        }),
       );
       const label = uniqueListName(data, target.name);
       setData((current) => createList(current, uniqueListName(current, target.name), copies));
@@ -305,6 +321,7 @@ export default function App() {
             currentListName={list.name}
             listSwitcher={switcher}
             onChange={setContacts}
+            onSaveEdited={saveEditedContact}
             onImport={handleImport}
             onDirectoryAdd={handleDirectoryAdd}
             onDirectoryEdit={handleDirectoryEdit}
@@ -316,7 +333,8 @@ export default function App() {
           <TemplateEditor
             template={data.template}
             placeholder={data.placeholder}
-            previewName={previewName}
+            previewName={previewContact.name}
+            previewNickname={previewContact.nickname}
             onTemplateChange={(template) => update({ template })}
             onPlaceholderChange={(placeholder) => update({ placeholder })}
           />
