@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { avatarColor, initials } from '../lib/format';
+import { hasCustomMessage, messageForContact } from '../lib/message';
 import { isIOS } from '../lib/platform';
 import { buildSmsHref, formatPhoneDisplay } from '../lib/sms';
-import { personalize } from '../lib/template';
 import type { Contact } from '../lib/types';
 
 type Props = {
@@ -15,6 +15,8 @@ type Props = {
   onDismissTip: () => void;
   onMarkMessaged: (id: string, messaged: boolean) => void;
   onResetAll: () => void;
+  onCustomMessageChange: (id: string, message: string) => void;
+  onResetCustomMessage: (id: string) => void;
   onAddPeople: () => void;
   onEditTemplate: () => void;
 };
@@ -29,12 +31,15 @@ export function Queue({
   onDismissTip,
   onMarkMessaged,
   onResetAll,
+  onCustomMessageChange,
+  onResetCustomMessage,
   onAddPeople,
   onEditTemplate,
 }: Props) {
   const ios = useMemo(() => isIOS(), []);
   const pending = contacts.filter((contact) => !contact.messaged);
   const sent = contacts.filter((contact) => contact.messaged);
+  const messageRef = useRef<HTMLTextAreaElement>(null);
 
   const [focusId, setFocusId] = useState<string | null>(null);
   const [awaitingId, setAwaitingId] = useState<string | null>(null);
@@ -51,12 +56,18 @@ export function Queue({
     }
   }, [focusId, pending]);
 
-  const preview = current
-    ? personalize(template, current.name, placeholder)
-    : personalize(template, 'Alex', placeholder);
+  const message = current ? messageForContact(current, template, placeholder) : '';
+  const customized = Boolean(current && hasCustomMessage(current));
   const canText = Boolean(current && current.phone.trim());
   const smsHref =
-    current && canText ? buildSmsHref(current.phone, preview, ios) : undefined;
+    current && canText ? buildSmsHref(current.phone, message, ios) : undefined;
+
+  useEffect(() => {
+    const el = messageRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.max(el.scrollHeight, 148)}px`;
+  }, [message, current?.id]);
 
   function skip() {
     if (!current || pending.length < 2) return;
@@ -165,9 +176,36 @@ export function Queue({
             </div>
           </div>
 
-          <div className="preview-card preview-embedded">
-            <div className="preview-label">Message preview</div>
-            <pre className="preview-body">{preview || 'Your template is empty.'}</pre>
+          <div className="message-editor">
+            <div className="message-header">
+              <label className="preview-label message-label" htmlFor="queue-message">
+                Message
+              </label>
+              {customized ? (
+                <>
+                  <span className="pill pill-edited">Edited</span>
+                  <button
+                    type="button"
+                    className="text-button message-reset"
+                    onClick={() => onResetCustomMessage(current.id)}
+                  >
+                    Reset to template
+                  </button>
+                </>
+              ) : null}
+            </div>
+            <textarea
+              id="queue-message"
+              ref={messageRef}
+              className="queue-message"
+              value={message}
+              onChange={(event) => onCustomMessageChange(current.id, event.target.value)}
+              rows={6}
+              spellCheck
+              autoCorrect="on"
+              autoCapitalize="sentences"
+              placeholder="Write a message for this person"
+            />
           </div>
 
           {smsHref ? (

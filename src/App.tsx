@@ -25,6 +25,7 @@ import {
   switchList,
   uniqueListName,
 } from './lib/lists';
+import { resetContactMessage, setContactMessage } from './lib/message';
 import { loadData, saveData } from './lib/storage';
 import { templatePreviewName } from './lib/template';
 import { activeList, newContact, type AppData, type Contact, type ThemePreference } from './lib/types';
@@ -112,6 +113,16 @@ export default function App() {
     setContacts(
       contacts.map((contact) => ({ ...contact, messaged: false, messagedAt: null })),
     );
+  }
+
+  function changeCustomMessage(id: string, nextMessage: string) {
+    setContacts(
+      setContactMessage(contacts, id, nextMessage, data.template, data.placeholder),
+    );
+  }
+
+  function resetCustomMessage(id: string) {
+    setContacts(resetContactMessage(contacts, id));
   }
 
   function handleImport(imported: Contact[], destination: ImportDestination): string {
@@ -204,6 +215,8 @@ export default function App() {
             onDismissTip={() => update({ seenSmsTip: true })}
             onMarkMessaged={markMessaged}
             onResetAll={resetAll}
+            onCustomMessageChange={changeCustomMessage}
+            onResetCustomMessage={resetCustomMessage}
             onAddPeople={() => setTab('people')}
             onEditTemplate={() => setTab('template')}
           />

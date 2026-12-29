@@ -32,7 +32,7 @@ function asContact(value: unknown): Contact | null {
   const phone = asString(record.phone);
   const id = asString(record.id) || crypto.randomUUID();
   if (!name && !phone) return null;
-  return {
+  const contact: Contact = {
     id,
     name,
     phone,
@@ -40,6 +40,10 @@ function asContact(value: unknown): Contact | null {
     messaged: asBoolean(record.messaged),
     messagedAt: typeof record.messagedAt === 'number' ? record.messagedAt : null,
   };
+  if (typeof record.customMessage === 'string') {
+    contact.customMessage = record.customMessage;
+  }
+  return contact;
 }
 
 function asContacts(value: unknown): Contact[] {

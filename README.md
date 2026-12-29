@@ -97,7 +97,7 @@ Personal-Text-App/
 │   ├── App.tsx                    # Tabs, persistence, theme, list operations
 │   ├── index.css                  # Slate Blue tokens + layout
 │   ├── components/
-│   │   ├── Queue.tsx              # Text tab: queue, sms: link, skip, mark sent
+│   │   ├── Queue.tsx              # Text tab: queue, editable message, sms: link, skip, mark sent
 │   │   ├── Contacts.tsx           # People tab: This List vs All Contacts, CRUD, import, export
 │   │   ├── AllContacts.tsx        # All Contacts directory: search, select, add to list
 │   │   ├── ImportSheet.tsx        # CSV column-mapping sheet + vCard preview sheet
@@ -111,12 +111,13 @@ Personal-Text-App/
 │       ├── lists.ts               # List CRUD and per-list contact updates
 │       ├── directory.ts           # All Contacts upsert, backfill, add-to-list
 │       ├── template.ts            # Placeholder replacement and first-name extraction
+│       ├── message.ts             # Per-person Text-tab message overrides
 │       ├── sms.ts                 # Phone normalize/display + sms: URI builder
 │       ├── csv.ts                 # CSV parse, column detect, mapping, export
 │       ├── vcard.ts               # vCard 2.1 / 3.0 / 4.0 parser
 │       ├── platform.ts            # isIOS / isAndroid / isStandalone
 │       └── format.ts              # Initials and avatar color
-└── tests/checks.ts                # Assertion suite (lists, migration, CSV, SMS, vCard, directory, first-name templates)
+└── tests/checks.ts                # Assertion suite (lists, migration, CSV, SMS, vCard, directory, first-name templates, custom messages)
 ```
 
 There is **no** checked-in `manifest.webmanifest` or `sw.js`. `vite-plugin-pwa` emits `dist/manifest.webmanifest`, `dist/sw.js`, `dist/registerSW.js`, and the Workbox runtime during `npm run build`. `registerSW.js` registers `/Personal-Text-App/sw.js` with scope `/Personal-Text-App/`.
@@ -131,7 +132,7 @@ There is **no** checked-in `manifest.webmanifest` or `sw.js`. `vite-plugin-pwa` 
 
 | Tab label | Internal id | Component | Role |
 | --- | --- | --- | --- |
-| **Text** | `queue` | `Queue` | Current person, preview, Text / Skip / Mark as sent |
+| **Text** | `queue` | `Queue` | Current person, editable message, Text / Skip / Mark as sent |
 | **People** | `people` | `Contacts` | This List vs All Contacts, add/edit/delete, search, import, export |
 | **Template** | `template` | `TemplateEditor` | Shared message and placeholder word |
 | **Install** | `install` | `InstallHelp` | Home-screen instructions + Light / Dark / System |
@@ -157,6 +158,7 @@ Defined in `src/lib/types.ts`. Persisted by `src/lib/storage.ts`.
   notes: string;
   messaged: boolean;
   messagedAt: number | null;  // Date.now() when marked sent
+  customMessage?: string;     // optional per-list Text-tab override
 }
 ```
 
@@ -208,7 +210,18 @@ Corrupt JSON is treated as missing. If `localStorage` throws (quota, private mod
 
 **v1 shape** (legacy): `{ template, placeholder, theme, seenSmsTip, contacts: Contact[] }` — no `version`, no `lists`.
 
-`parseV2` / `asContact` drop contacts that have neither name nor phone. Theme values other than `light` / `dark` / `system` become `dark`.
+`parseV2` / `asContact` drop contacts that have neither name nor phone. Theme values other than `light` / `dark` / `system` become `dark`. Older v2 payloads without `customMessage` still load: a missing field means that person uses the live rendered shared template.
+
+### Per-person message overrides
+
+On the **Text** tab the message box is editable. Editing it saves `customMessage` on **that list contact only**. The shared `AppData.template` is never rewritten, and everyone else in the queue keeps using the live rendered template.
+
+- When `customMessage` is unset (`undefined`), the Text tab and the `sms:` link use `personalize(template, name, placeholder)`.
+- When the user edits the message, that text is stored on the contact and persisted in `localStorage` (`text-personal:v2`), so skipping, switching tabs, or reopening the app keeps the customized note.
+- If the edited text exactly equals the live rendered template, `customMessage` is cleared.
+- **Reset to template** clears `customMessage` for that person and restores the live rendered template.
+- Changing the shared template updates people without an override. People with `customMessage` keep their customized text.
+- Overrides live on preset-list contacts. All Contacts directory rows do not store a separate message; adding someone from the directory onto a list starts them on the shared template.
 
 ### Template & placeholder engine
 
@@ -256,11 +269,12 @@ iOS historically wants `&body=` (no `?`). Android wants `?body=`. Body is `encod
 
 1. Pending people are those with `messaged === false`, in list order.
 2. The focus card shows the current pending person (or a chosen “Up next” person via `focusId`).
-3. **Text {name}** is an `<a href={smsHref}>`. Clicking it sets `awaitingId` so that when the user returns, a sheet asks **“Did you send the text to {name}?”** with **Not yet** / **Mark as sent**.
-4. **Skip for now** rotates to the next pending person without changing sent flags (only shown when more than one person is pending).
-5. **Mark as sent** sets `messaged: true` and `messagedAt: Date.now()` without opening Messages.
-6. Sent people can be flipped back with **Not yet**. **Reset all sent marks** / **Mark everyone as not yet** requires a confirm step.
-7. People without a phone cannot be texted; the primary button is disabled (“Add a phone number to text”).
+3. The **Message** box is an editable textarea. It shows that person’s `customMessage` when set, otherwise the live rendered template. Editing it saves a per-person override; **Reset to template** appears with an **Edited** pill while an override is active.
+4. **Text {name}** is an `<a href={smsHref}>`. The body is `customMessage` when set, otherwise the rendered template. Clicking it sets `awaitingId` so that when the user returns, a sheet asks **“Did you send the text to {name}?”** with **Not yet** / **Mark as sent**.
+5. **Skip for now** rotates to the next pending person without changing sent flags (only shown when more than one person is pending).
+6. **Mark as sent** sets `messaged: true` and `messagedAt: Date.now()` without opening Messages.
+7. Sent people can be flipped back with **Not yet**. **Reset all sent marks** / **Mark everyone as not yet** requires a confirm step.
+8. People without a phone cannot be texted; the primary button is disabled (“Add a phone number to text”).
 
 The first-run SMS tip is dismissed by setting `seenSmsTip: true`.
 
@@ -473,9 +487,9 @@ Guardrails for the next assistant or contributor:
 
 ## Tests
 
-`tests/checks.ts` is a single script of named assertions (lists, v1→v2 migration, Airtable-style CSV, SMS URIs, vCard, All Contacts directory, first-name placeholders). `npm test` currently reports `172 passed, 0 failed` and exits non-zero on failure.
+`tests/checks.ts` is a single script of named assertions (lists, v1→v2 migration, Airtable-style CSV, SMS URIs, vCard, All Contacts directory, first-name placeholders, per-person custom messages). `npm test` currently reports `197 passed, 0 failed` and exits non-zero on failure.
 
-Coverage includes: per-list progress, last-list delete, migration preference of v2 over v1, corrupt storage fallback, Airtable extra-column ignore and blank-phone skip, mobile-over-home phone headers, semicolon CSV, iOS vs Android `sms:` strings, Apple vCard mobile/iPhone preference, folded lines, quoted-printable, vCard 4 `tel:` URIs, v2 directory backfill, vCard/CSV re-import dedupe, All Contacts persistence after list removal, adding directory people onto a list without duplicating members, `extractFirstName` (`Last, First`, hyphenated names, empty input), first-name token rendering (`<first_name>`, `<first name>`, `<firstname>`, `{{...}}`, mixed with `<name>`, case-insensitivity), and placeholder detection that treats `<first_name>` as personalized.
+Coverage includes: per-list progress, last-list delete, migration preference of v2 over v1, corrupt storage fallback, Airtable extra-column ignore and blank-phone skip, mobile-over-home phone headers, semicolon CSV, iOS vs Android `sms:` strings, Apple vCard mobile/iPhone preference, folded lines, quoted-printable, vCard 4 `tel:` URIs, v2 directory backfill, vCard/CSV re-import dedupe, All Contacts persistence after list removal, adding directory people onto a list without duplicating members, `extractFirstName` (`Last, First`, hyphenated names, empty input), first-name token rendering (`<first_name>`, `<first name>`, `<firstname>`, `{{...}}`, mixed with `<name>`, case-insensitivity), placeholder detection that treats `<first_name>` as personalized, and per-person `customMessage` overrides (edit one contact without changing the template or other people, `sms:` body, reset to template, template changes, and `localStorage` persistence).
 
 ---
 

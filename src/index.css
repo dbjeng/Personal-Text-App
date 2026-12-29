@@ -396,6 +396,59 @@ code {
   line-height: 1.5;
 }
 
+.message-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.message-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.message-label {
+  margin-bottom: 0;
+}
+
+.message-reset {
+  margin-left: auto;
+  min-height: 44px;
+  padding: 0 4px;
+  font-size: 0.92rem;
+}
+
+.queue-message {
+  display: block;
+  width: 100%;
+  min-height: 148px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 16px;
+  line-height: 1.5;
+  resize: none;
+  overflow: hidden;
+  outline: none;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.queue-message:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.pill-edited {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
 .people-list {
   list-style: none;
   margin: 0;

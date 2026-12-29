@@ -7,6 +7,11 @@ export interface Contact {
   notes: string;
   messaged: boolean;
   messagedAt: number | null;
+  /**
+   * Optional per-list message override. When unset, the Text tab uses the
+   * live rendered shared template for this person.
+   */
+  customMessage?: string;
 }
 
 /** A named preset list of people, with its own sent/unsent progress. */

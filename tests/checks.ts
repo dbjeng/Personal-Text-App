@@ -8,8 +8,15 @@ import {
   setListContacts,
   switchList,
 } from '../src/lib/lists';
-import { migrateV1, parseV2, resolveStoredData } from '../src/lib/storage';
-import { emptyData, newContact, type AppData } from '../src/lib/types';
+import {
+  hasCustomMessage,
+  messageForContact,
+  resetContactMessage,
+  setContactMessage,
+  withCustomMessage,
+} from '../src/lib/message';
+import { loadData, migrateV1, parseV2, resolveStoredData, saveData } from '../src/lib/storage';
+import { emptyData, newContact, STORAGE_KEY, type AppData } from '../src/lib/types';
 import {
   addDirectoryContactsToList,
   backfillDirectory,
@@ -628,6 +635,202 @@ function eq(name: string, actual: unknown, expected: unknown) {
 
   const fromBackfillHelper = backfillDirectory(migrated.lists);
   eq('backfill helper matches parse backfill', fromBackfillHelper.length, 3);
+}
+
+// ---------- Per-person custom messages ----------
+{
+  const template = 'Hi <name>, I wanted to reach out personally.';
+  const placeholder = 'name';
+  const maya = newContact({ id: 'maya', name: 'Maya Chen', phone: '4155550142' });
+  const jordan = newContact({ id: 'jordan', name: 'Jordan Alvarez', phone: '3125550198' });
+  let contacts = [maya, jordan];
+
+  eq(
+    'unset customMessage uses the live rendered template',
+    messageForContact(maya, template, placeholder),
+    'Hi Maya Chen, I wanted to reach out personally.',
+  );
+  check('new contacts have no customMessage', maya.customMessage === undefined);
+
+  const customMaya = 'Hi Maya, can we talk tomorrow about the gala?';
+  contacts = setContactMessage(contacts, maya.id, customMaya, template, placeholder);
+  eq('editing one person stores customMessage', contacts[0].customMessage, customMaya);
+  eq('editing one person leaves the other contact unchanged', contacts[1].customMessage, undefined);
+  eq(
+    'other people still use the shared template',
+    messageForContact(contacts[1], template, placeholder),
+    'Hi Jordan Alvarez, I wanted to reach out personally.',
+  );
+  eq('shared template string is not rewritten by a per-person edit', template, 'Hi <name>, I wanted to reach out personally.');
+
+  eq(
+    'sms body uses customMessage when set',
+    messageForContact(contacts[0], template, placeholder),
+    customMaya,
+  );
+  eq(
+    'ios sms url uses the custom message',
+    buildSmsHref(contacts[0].phone, messageForContact(contacts[0], template, placeholder), true),
+    `sms:4155550142&body=${encodeURIComponent(customMaya)}`,
+  );
+  eq(
+    'android sms url uses the custom message',
+    buildSmsHref(contacts[0].phone, messageForContact(contacts[0], template, placeholder), false),
+    `sms:4155550142?body=${encodeURIComponent(customMaya)}`,
+  );
+
+  const renderedMaya = messageForContact(
+    { ...contacts[0], customMessage: undefined },
+    template,
+    placeholder,
+  );
+  const matched = withCustomMessage(contacts[0], renderedMaya, template, placeholder);
+  check('editing back to the rendered template clears customMessage', matched.customMessage === undefined);
+  check('cleared override is not left as an own property', !('customMessage' in matched));
+
+  contacts = resetContactMessage(contacts, maya.id);
+  check('reset to template clears customMessage', contacts[0].customMessage === undefined);
+  eq(
+    'reset restores the live rendered template',
+    messageForContact(contacts[0], template, placeholder),
+    'Hi Maya Chen, I wanted to reach out personally.',
+  );
+
+  contacts = setContactMessage(contacts, maya.id, customMaya, template, placeholder);
+  const nextTemplate = 'Hey <first_name>, quick update.';
+  eq(
+    'custom override stays intact when the shared template changes',
+    messageForContact(contacts[0], nextTemplate, placeholder),
+    customMaya,
+  );
+  eq(
+    'non-overridden contacts pick up the new shared template',
+    messageForContact(contacts[1], nextTemplate, placeholder),
+    'Hey Jordan, quick update.',
+  );
+  check('template change does not write customMessage onto other people', contacts[1].customMessage === undefined);
+
+  const legacyPayload = JSON.stringify({
+    version: 2,
+    template,
+    placeholder,
+    theme: 'dark',
+    seenSmsTip: true,
+    activeListId: 'list-a',
+    lists: [
+      {
+        id: 'list-a',
+        name: 'My list',
+        createdAt: 1,
+        contacts: [
+          { id: 'maya', name: 'Maya Chen', phone: '4155550142', notes: '', messaged: false, messagedAt: null },
+        ],
+      },
+    ],
+    directory: [],
+  });
+  const legacyParsed = parseV2(legacyPayload)!;
+  check(
+    'older v2 contacts without customMessage still load',
+    legacyParsed.lists[0].contacts[0].customMessage === undefined,
+  );
+
+  const stored = parseV2(
+    JSON.stringify({
+      version: 2,
+      template,
+      placeholder,
+      theme: 'dark',
+      seenSmsTip: true,
+      activeListId: 'list-a',
+      lists: [
+        {
+          id: 'list-a',
+          name: 'My list',
+          createdAt: 1,
+          contacts: [
+            {
+              id: 'maya',
+              name: 'Maya Chen',
+              phone: '4155550142',
+              notes: '',
+              messaged: false,
+              messagedAt: null,
+              customMessage: customMaya,
+            },
+            {
+              id: 'jordan',
+              name: 'Jordan Alvarez',
+              phone: '3125550198',
+              notes: '',
+              messaged: false,
+              messagedAt: null,
+            },
+          ],
+        },
+      ],
+      directory: [],
+    }),
+  )!;
+  eq('parseV2 keeps a stored customMessage', stored.lists[0].contacts[0].customMessage, customMaya);
+  check('parseV2 leaves other contacts without customMessage', stored.lists[0].contacts[1].customMessage === undefined);
+  check('parsed override is detected', hasCustomMessage(stored.lists[0].contacts[0]));
+
+  const memory = new Map<string, string>();
+  const localStorageMock = {
+    getItem(key: string) {
+      return memory.has(key) ? memory.get(key)! : null;
+    },
+    setItem(key: string, value: string) {
+      memory.set(key, String(value));
+    },
+    removeItem(key: string) {
+      memory.delete(key);
+    },
+  };
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: localStorageMock,
+  });
+
+  let persisted: AppData = emptyData();
+  persisted = {
+    ...persisted,
+    template,
+    placeholder,
+    lists: [
+      {
+        ...persisted.lists[0],
+        contacts: setContactMessage(
+          [
+            newContact({ id: 'maya', name: 'Maya Chen', phone: '4155550142' }),
+            newContact({ id: 'jordan', name: 'Jordan Alvarez', phone: '3125550198' }),
+          ],
+          'maya',
+          customMaya,
+          template,
+          placeholder,
+        ),
+      },
+    ],
+  };
+  persisted.activeListId = persisted.lists[0].id;
+  saveData(persisted);
+  const raw = memory.get(STORAGE_KEY) ?? '';
+  check('localStorage payload includes customMessage', raw.includes(customMaya));
+  const reloaded = loadData();
+  eq('reload keeps the customized message', reloaded.lists[0].contacts[0].customMessage, customMaya);
+  check('reload leaves the other person on the shared template', reloaded.lists[0].contacts[1].customMessage === undefined);
+  eq(
+    'reloaded custom contact still uses the override',
+    messageForContact(reloaded.lists[0].contacts[0], reloaded.template, reloaded.placeholder),
+    customMaya,
+  );
+  eq(
+    'reloaded other contact still uses the rendered template',
+    messageForContact(reloaded.lists[0].contacts[1], reloaded.template, reloaded.placeholder),
+    'Hi Jordan Alvarez, I wanted to reach out personally.',
+  );
 }
 
 console.log(`${passed} passed, ${failures.length} failed`);
