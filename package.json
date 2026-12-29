@@ -8,7 +8,7 @@
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "preview": "vite preview",
-    "test": "npx --yes tsx tests/checks.ts"
+    "test": "npx --yes tsx --tsconfig tsconfig.app.json tests/checks.ts"
   },
   "dependencies": {
     "react": "^19.3.1",

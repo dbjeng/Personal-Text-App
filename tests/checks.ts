@@ -42,7 +42,11 @@ import {
   templateHasPlaceholder,
   templatePreviewName,
 } from '../src/lib/template';
-import { buildSmsHref } from '../src/lib/sms';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { Queue } from '../src/components/Queue';
+import { buildShortcutUrl, buildSmsHref, resolveShortcutName } from '../src/lib/sms';
+import { DEFAULT_SHORTCUT_NAME } from '../src/lib/types';
 
 let passed = 0;
 const failures: string[] = [];
@@ -985,6 +989,243 @@ function eq(name: string, actual: unknown, expected: unknown) {
   ]);
   eq('reload pending count ignores excluded people', pendingCount(reloaded.lists[0]), 0);
   check('reloaded sent+excluded queue is complete', queueIsComplete(reloaded.lists[0]));
+}
+
+// ---------- Apple Shortcut sending mode ----------
+{
+  eq('default shortcut name helper', resolveShortcutName(''), DEFAULT_SHORTCUT_NAME);
+  eq('whitespace shortcut name falls back', resolveShortcutName('   '), DEFAULT_SHORTCUT_NAME);
+  eq('custom shortcut name is kept', resolveShortcutName('  My Sender  '), 'My Sender');
+
+  const basic = buildShortcutUrl('Text Personal Send', '+1 (415) 555-0142', 'Hi Maya');
+  eq(
+    'shortcut url encodes name, phone, and body',
+    basic,
+    `shortcuts://run-shortcut?name=${encodeURIComponent('Text Personal Send')}&input=text&text=${encodeURIComponent(JSON.stringify({ phone: '+14155550142', body: 'Hi Maya' }))}`,
+  );
+  check('shortcut url uses the Shortcuts scheme', basic.startsWith('shortcuts://run-shortcut?'));
+  check('shortcut url sets input=text', basic.includes('&input=text&'));
+
+  const multiline = 'Hi Maya,\nSee you at 7.\nBring snacks.';
+  const multilineUrl = buildShortcutUrl('Text Personal Send', '4155550142', multiline);
+  const multilineText = decodeURIComponent(multilineUrl.split('&text=')[1] ?? '');
+  eq('shortcut payload keeps newlines', JSON.parse(multilineText), {
+    phone: '4155550142',
+    body: multiline,
+  });
+  check('shortcut url encodes newline characters', multilineUrl.includes('%0A') || multilineUrl.includes('%5Cn') || multilineText.includes('\n'));
+
+  const emojiBody = 'Hello Maya 👋🎉 — see you soon!';
+  const emojiUrl = buildShortcutUrl('Text Personal Send', '4155550142', emojiBody);
+  eq('shortcut payload keeps emojis', JSON.parse(decodeURIComponent(emojiUrl.split('&text=')[1] ?? '')), {
+    phone: '4155550142',
+    body: emojiBody,
+  });
+
+  const quotedBody = 'Maya said "hello" and mentioned {braces}';
+  const quotedUrl = buildShortcutUrl('Text Personal Send', '4155550142', quotedBody);
+  eq('shortcut payload keeps quotes', JSON.parse(decodeURIComponent(quotedUrl.split('&text=')[1] ?? '')), {
+    phone: '4155550142',
+    body: quotedBody,
+  });
+
+  const intlUrl = buildShortcutUrl('Text Personal Send', '+44 20 7946 0958', 'Hi');
+  eq('shortcut payload keeps international plus', JSON.parse(decodeURIComponent(intlUrl.split('&text=')[1] ?? '')), {
+    phone: '+442079460958',
+    body: 'Hi',
+  });
+  check('encoded international plus is present', intlUrl.includes(encodeURIComponent('+442079460958')) || decodeURIComponent(intlUrl).includes('+442079460958'));
+
+  eq(
+    'blank shortcut name falls back in the url',
+    buildShortcutUrl('   ', '4155550142', 'Hi'),
+    buildShortcutUrl(DEFAULT_SHORTCUT_NAME, '4155550142', 'Hi'),
+  );
+  eq(
+    'empty shortcut name falls back in the url',
+    buildShortcutUrl('', '4155550142', 'Hi'),
+    buildShortcutUrl(DEFAULT_SHORTCUT_NAME, '4155550142', 'Hi'),
+  );
+
+  const named = buildShortcutUrl('Send & Go', '4155550142', 'Hi');
+  check('custom shortcut names are uri-encoded', named.includes(`name=${encodeURIComponent('Send & Go')}`));
+
+  eq('empty data defaults sendMode to sms', emptyData().sendMode, 'sms');
+  eq('empty data defaults shortcutName', emptyData().shortcutName, DEFAULT_SHORTCUT_NAME);
+  eq('fresh install defaults sendMode to sms', resolveStoredData(null, null).data.sendMode, 'sms');
+  eq('fresh install defaults shortcutName', resolveStoredData(null, null).data.shortcutName, DEFAULT_SHORTCUT_NAME);
+
+  const olderV2 = parseV2(
+    JSON.stringify({
+      version: 2,
+      template: 'Hi <name>',
+      placeholder: 'name',
+      theme: 'dark',
+      seenSmsTip: true,
+      activeListId: 'list-a',
+      lists: [
+        {
+          id: 'list-a',
+          name: 'My list',
+          createdAt: 1,
+          contacts: [{ id: 'maya', name: 'Maya Chen', phone: '4155550142', notes: '', messaged: false, messagedAt: null }],
+        },
+      ],
+      directory: [],
+    }),
+  )!;
+  eq('older v2 payloads default sendMode to sms', olderV2.sendMode, 'sms');
+  eq('older v2 payloads default shortcutName', olderV2.shortcutName, DEFAULT_SHORTCUT_NAME);
+
+  const invalidMode = parseV2(
+    JSON.stringify({
+      version: 2,
+      template: 'Hi <name>',
+      placeholder: 'name',
+      theme: 'dark',
+      seenSmsTip: false,
+      sendMode: 'carrier-pigeon',
+      shortcutName: 12,
+      activeListId: 'list-a',
+      lists: [
+        {
+          id: 'list-a',
+          name: 'My list',
+          createdAt: 1,
+          contacts: [],
+        },
+      ],
+      directory: [],
+    }),
+  )!;
+  eq('unknown sendMode falls back to sms', invalidMode.sendMode, 'sms');
+  eq('non-string shortcutName falls back to default', invalidMode.shortcutName, DEFAULT_SHORTCUT_NAME);
+
+  const storedShortcut = parseV2(
+    JSON.stringify({
+      version: 2,
+      template: 'Hi <name>',
+      placeholder: 'name',
+      theme: 'dark',
+      seenSmsTip: true,
+      sendMode: 'shortcut',
+      shortcutName: 'My Sender',
+      activeListId: 'list-a',
+      lists: [
+        {
+          id: 'list-a',
+          name: 'My list',
+          createdAt: 1,
+          contacts: [],
+        },
+      ],
+      directory: [],
+    }),
+  )!;
+  eq('parseV2 keeps shortcut sendMode', storedShortcut.sendMode, 'shortcut');
+  eq('parseV2 keeps stored shortcutName', storedShortcut.shortcutName, 'My Sender');
+
+  const v1 = JSON.stringify({
+    template: 'Hello <name>!',
+    placeholder: 'name',
+    theme: 'dark',
+    seenSmsTip: true,
+    contacts: [{ id: 'a', name: 'Maya Chen', phone: '+1 415 555 0142', notes: '', messaged: false, messagedAt: null }],
+  });
+  const migrated = migrateV1(v1)!;
+  eq('v1 migration defaults sendMode to sms', migrated.sendMode, 'sms');
+  eq('v1 migration defaults shortcutName', migrated.shortcutName, DEFAULT_SHORTCUT_NAME);
+
+  const memory = new Map<string, string>();
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: {
+      getItem(key: string) {
+        return memory.has(key) ? memory.get(key)! : null;
+      },
+      setItem(key: string, value: string) {
+        memory.set(key, String(value));
+      },
+      removeItem(key: string) {
+        memory.delete(key);
+      },
+    },
+  });
+
+  let persisted: AppData = emptyData();
+  persisted = {
+    ...persisted,
+    sendMode: 'shortcut',
+    shortcutName: 'My Sender',
+    lists: [
+      {
+        ...persisted.lists[0],
+        contacts: [newContact({ id: 'maya', name: 'Maya Chen', phone: '+1 415 555 0142' })],
+      },
+    ],
+  };
+  saveData(persisted);
+  const raw = memory.get(STORAGE_KEY) ?? '';
+  check('localStorage payload includes sendMode', raw.includes('"sendMode":"shortcut"'));
+  check('localStorage payload includes shortcutName', raw.includes('"shortcutName":"My Sender"'));
+  const reloaded = loadData();
+  eq('reload keeps shortcut sendMode', reloaded.sendMode, 'shortcut');
+  eq('reload keeps shortcutName', reloaded.shortcutName, 'My Sender');
+
+  const noop = () => {};
+  const queueContact = newContact({ id: 'maya', name: 'Maya Chen', phone: '+1 415 555 0142' });
+  const queueProps = {
+    contacts: [queueContact],
+    excludedIds: [] as string[],
+    listName: 'My list',
+    listSwitcher: null,
+    template: 'Hi <name>',
+    placeholder: 'name',
+    seenSmsTip: true,
+    sendMode: 'sms' as const,
+    shortcutName: DEFAULT_SHORTCUT_NAME,
+    onDismissTip: noop,
+    onMarkMessaged: noop,
+    onResetAll: noop,
+    onExclude: noop,
+    onRestore: noop,
+    onCustomMessageChange: noop,
+    onResetCustomMessage: noop,
+    onAddPeople: noop,
+    onEditTemplate: noop,
+  };
+
+  const smsMarkup = renderToStaticMarkup(createElement(Queue, queueProps));
+  check('sms mode Text button uses an sms: link', smsMarkup.includes('href="sms:'));
+  check('sms mode does not use a shortcuts: link', !smsMarkup.includes('shortcuts://run-shortcut'));
+  check('sms mode hides the shortcut indicator', !smsMarkup.includes('Sending via Shortcut:'));
+
+  const shortcutMarkup = renderToStaticMarkup(
+    createElement(Queue, { ...queueProps, sendMode: 'shortcut', shortcutName: 'Text Personal Send' }),
+  );
+  const expectedShortcutHref = buildShortcutUrl('Text Personal Send', queueContact.phone, 'Hi Maya Chen');
+  const escapedShortcutHref = expectedShortcutHref.replaceAll('&', '&amp;');
+  check('shortcut mode Text button uses the shortcuts url', shortcutMarkup.includes(`href="${escapedShortcutHref}"`));
+  check('shortcut mode does not use an sms: link', !shortcutMarkup.includes('href="sms:'));
+  check(
+    'shortcut mode shows the active shortcut name',
+    shortcutMarkup.includes('Sending via Shortcut: Text Personal Send'),
+  );
+  check('shortcut mode still labels the button Text Maya Chen', shortcutMarkup.includes('Text Maya Chen'));
+
+  const customNameMarkup = renderToStaticMarkup(
+    createElement(Queue, { ...queueProps, sendMode: 'shortcut', shortcutName: '  My Sender  ' }),
+  );
+  check(
+    'shortcut mode indicator uses the trimmed custom name',
+    customNameMarkup.includes('Sending via Shortcut: My Sender'),
+  );
+  check(
+    'blank shortcut name still renders the default indicator',
+    renderToStaticMarkup(
+      createElement(Queue, { ...queueProps, sendMode: 'shortcut', shortcutName: '   ' }),
+    ).includes('Sending via Shortcut: Text Personal Send'),
+  );
 }
 
 console.log(`${passed} passed, ${failures.length} failed`);

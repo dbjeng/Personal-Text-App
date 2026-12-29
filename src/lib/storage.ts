@@ -2,6 +2,7 @@ import { backfillDirectory } from './directory';
 import { pruneExcludedIds } from './lists';
 import {
   DEFAULT_LIST_NAME,
+  DEFAULT_SHORTCUT_NAME,
   DEFAULT_TEMPLATE,
   LEGACY_STORAGE_KEY,
   STORAGE_KEY,
@@ -10,6 +11,7 @@ import {
   type AppData,
   type Contact,
   type PresetList,
+  type SendMode,
   type ThemePreference,
 } from './types';
 
@@ -24,6 +26,15 @@ function asBoolean(value: unknown, fallback = false): boolean {
 function asTheme(value: unknown): ThemePreference {
   if (value === 'light' || value === 'dark' || value === 'system') return value;
   return 'dark';
+}
+
+function asSendMode(value: unknown): SendMode {
+  if (value === 'sms' || value === 'shortcut') return value;
+  return 'sms';
+}
+
+function asShortcutName(value: unknown): string {
+  return typeof value === 'string' ? value : DEFAULT_SHORTCUT_NAME;
 }
 
 function asContact(value: unknown): Contact | null {
@@ -102,6 +113,8 @@ export function parseV2(raw: string | null): AppData | null {
     directory,
     theme: asTheme(parsed.theme),
     seenSmsTip: asBoolean(parsed.seenSmsTip),
+    sendMode: asSendMode(parsed.sendMode),
+    shortcutName: asShortcutName(parsed.shortcutName),
   };
 }
 
@@ -119,6 +132,8 @@ export function migrateV1(raw: string | null): AppData | null {
     directory: backfillDirectory([list]),
     theme: asTheme(parsed.theme),
     seenSmsTip: asBoolean(parsed.seenSmsTip),
+    sendMode: 'sms',
+    shortcutName: DEFAULT_SHORTCUT_NAME,
   };
 }
 

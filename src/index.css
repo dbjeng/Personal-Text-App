@@ -683,6 +683,47 @@ code {
   padding: 0 6px;
 }
 
+.send-mode-fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.send-mode-hint,
+.send-mode-hint-install {
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: 0.92rem;
+  line-height: 1.4;
+  text-align: center;
+}
+
+.send-mode-hint-install {
+  text-align: left;
+}
+
+.shortcut-setup,
+.shortcut-test {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.shortcut-setup-title {
+  margin: 0 0 4px;
+  font-size: 1rem;
+  font-weight: 700;
+}
+
+.shortcut-name-input,
+.shortcut-test-phone {
+  font-size: 16px;
+}
+
+.shortcut-test .button {
+  width: 100%;
+}
+
 .segmented {
   display: flex;
   gap: 6px;

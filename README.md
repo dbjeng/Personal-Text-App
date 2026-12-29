@@ -2,7 +2,7 @@
 
 A phone-installable Progressive Web App for sending personalized text messages **one person at a time**.
 
-You write a message template with a placeholder such as `<name>` or `{{name}}` for the full name, or `<first_name>` / `{{first_name}}` for a first-name greeting, keep one or more lists of people, and tap **Text** next to each person. That opens the phone’s native Messages app with their number and the filled-in message already there. You review it and tap Send yourself. Every person you add or import is also saved in a persistent **All Contacts** directory, so you can re-import an updated iPhone `.vcf` without creating duplicates and add people from that directory onto any preset list.
+You write a message template with a placeholder such as `<name>` or `{{name}}` for the full name, or `<first_name>` / `{{first_name}}` for a first-name greeting, keep one or more lists of people, and tap **Text** next to each person. By default that opens the phone’s native Messages app with their number and the filled-in message already there. You review it and tap Send yourself. On iPhone you can optionally switch **Sending mode** to **Apple Shortcut**, which runs a Shortcut you create once and can send from your own number without opening the Messages compose screen. Every person you add or import is also saved in a persistent **All Contacts** directory, so you can re-import an updated iPhone `.vcf` without creating duplicates and add people from that directory onto any preset list.
 
 This README is written so another AI assistant or a new developer can pick up the project with no prior context.
 
@@ -14,9 +14,11 @@ This README is written so another AI assistant or a new developer can pick up th
 
 **Why it is 100% client-only.** There is no backend, no account, and no server-side storage. The production site is static files on GitHub Pages. All app state lives on the device in `localStorage`. That keeps personal contact data on the phone, works offline after the first load, and means there is nothing to host besides the static build.
 
-**Why it uses native `sms:` links.** Tapping **Text** opens a `sms:` URI. The OS Messages app (iMessage / SMS on iPhone, the default SMS app on Android) shows the number and body. The user always reviews the draft and taps Send in that app. Text Personal never talks to an SMS gateway, never auto-sends, and has no bulk-send action. That is intentional: the person sending stays in control of every message.
+**Why the default is native `sms:` links.** Tapping **Text** opens a `sms:` URI. The OS Messages app (iMessage / SMS on iPhone, the default SMS app on Android) shows the number and body. The user always reviews the draft and taps Send in that app. Text Personal never talks to an SMS gateway and has no bulk-send action. That is intentional: the person sending stays in control of every message.
 
-The UI copy states this on first launch (“this app never sends a text on its own”) and again on the Install tab.
+**Optional Apple Shortcut mode (iPhone).** The Install tab can switch `sendMode` to `'shortcut'`. Tapping **Text** then opens `shortcuts://run-shortcut?...` with a JSON payload `{"phone","body"}`. The user creates a Shortcut once in Apple’s Shortcuts app (Get Dictionary from Input → Get Dictionary Value for `phone` and `body` → Send Message, with **Show When Run** off). The Shortcut sends from the phone’s own number. Text Personal still advances one person at a time and still asks **Did you send the text?** when you return to the app.
+
+The UI copy states the default Messages-app flow on first launch and again on the Install tab. Shortcut mode updates that copy so the active sending path is clear.
 
 ---
 
@@ -49,7 +51,7 @@ Open the same URL in Chrome. Use the install banner if it appears, or the three-
 | Bundler | Vite 8 (`vite` `^8.4.0`) with `@vitejs/plugin-react` |
 | PWA | `vite-plugin-pwa` `^2.0.0` (Workbox). Manifest and service worker are generated at build time. |
 | Lint | oxlint (`npm run lint`) |
-| Tests | Custom Node script via `tsx`: `tests/checks.ts` |
+| Tests | Custom Node script via `tsx` (`--tsconfig tsconfig.app.json`): `tests/checks.ts` |
 | Hosting | GitHub Pages, deployed by `.github/workflows/deploy.yml` |
 | CI Node | Node 22 (`actions/setup-node@v4` in the deploy workflow) |
 
@@ -60,7 +62,7 @@ npm install          # or `npm ci` in CI
 npm run dev          # Vite dev server; `server.host: true` so phones on the LAN can open it
 npm run build        # `tsc -b && vite build` → `dist/`
 npm run preview      # production preview at http://localhost:4173/Personal-Text-App/
-npm test             # `npx --yes tsx tests/checks.ts` — exits 1 on any failure
+npm test             # `npx --yes tsx --tsconfig tsconfig.app.json tests/checks.ts` — exits 1 on any failure
 npm run lint         # oxlint
 ```
 
@@ -97,13 +99,13 @@ Personal-Text-App/
 │   ├── App.tsx                    # Tabs, persistence, theme, list operations
 │   ├── index.css                  # Slate Blue tokens + layout
 │   ├── components/
-│   │   ├── Queue.tsx              # Text tab: queue, editable message, exclude, sms: link, skip, mark sent
+│   │   ├── Queue.tsx              # Text tab: queue, editable message, exclude, sms: or Shortcut link, skip, mark sent
 │   │   ├── Contacts.tsx           # People tab: This List vs All Contacts, CRUD, import, export
 │   │   ├── AllContacts.tsx        # All Contacts directory: search, select, add to list
 │   │   ├── ImportSheet.tsx        # CSV column-mapping sheet + vCard preview sheet
 │   │   ├── ListSwitcher.tsx       # Create / rename / delete / switch preset lists
 │   │   ├── TemplateEditor.tsx     # Template + placeholder chips + live preview
-│   │   ├── InstallHelp.tsx        # Install steps, sending explanation, theme switcher
+│   │   ├── InstallHelp.tsx        # Install steps, sending mode, Shortcut setup, theme switcher
 │   │   └── Icons.tsx              # Inline SVG tab and button icons
 │   └── lib/
 │       ├── types.ts               # AppData, Contact, PresetList, directory, storage keys, defaults
@@ -112,12 +114,12 @@ Personal-Text-App/
 │       ├── directory.ts           # All Contacts upsert, backfill, add-to-list
 │       ├── template.ts            # Placeholder replacement and first-name extraction
 │       ├── message.ts             # Per-person Text-tab message overrides
-│       ├── sms.ts                 # Phone normalize/display + sms: URI builder
+│       ├── sms.ts                 # Phone normalize/display + sms: and Apple Shortcut URI builders
 │       ├── csv.ts                 # CSV parse, column detect, mapping, export
 │       ├── vcard.ts               # vCard 2.1 / 3.0 / 4.0 parser
 │       ├── platform.ts            # isIOS / isAndroid / isStandalone
 │       └── format.ts              # Initials and avatar color
-└── tests/checks.ts                # Assertion suite (lists, migration, CSV, SMS, vCard, directory, first-name templates, custom messages, exclude)
+└── tests/checks.ts                # Assertion suite (lists, migration, CSV, SMS, Shortcuts, vCard, directory, first-name templates, custom messages, exclude)
 ```
 
 There is **no** checked-in `manifest.webmanifest` or `sw.js`. `vite-plugin-pwa` emits `dist/manifest.webmanifest`, `dist/sw.js`, `dist/registerSW.js`, and the Workbox runtime during `npm run build`. `registerSW.js` registers `/Personal-Text-App/sw.js` with scope `/Personal-Text-App/`.
@@ -135,7 +137,7 @@ There is **no** checked-in `manifest.webmanifest` or `sw.js`. `vite-plugin-pwa` 
 | **Text** | `queue` | `Queue` | Current person, editable message, Text / Skip / Exclude / Mark as sent |
 | **People** | `people` | `Contacts` | This List vs All Contacts, add/edit/delete, search, import, export |
 | **Template** | `template` | `TemplateEditor` | Shared message and placeholder word |
-| **Install** | `install` | `InstallHelp` | Home-screen instructions + Light / Dark / System |
+| **Install** | `install` | `InstallHelp` | Home-screen instructions, Sending mode (Messages app vs Apple Shortcut), Light / Dark / System |
 
 The Text tab badge shows how many people in the **active list** are still in the queue: not sent and not excluded (`pendingCount`). Layout is a locked phone-width column (`.shell { max-width: 430px }`): `html`, `body`, and `#root` stay viewport-sized with no document scroll, only `<main>` scrolls, and the bottom tab bar is a non-scrolling footer with safe-area padding. Switching tabs resets the main scroll position.
 
@@ -186,6 +188,8 @@ Defined in `src/lib/types.ts`. Persisted by `src/lib/storage.ts`.
   directory: Contact[];       // master all-time All Contacts collection
   theme: 'system' | 'light' | 'dark';  // new installs default to 'dark'
   seenSmsTip: boolean;
+  sendMode: 'sms' | 'shortcut';         // default 'sms'; older payloads without this field load as 'sms'
+  shortcutName: string;                // default 'Text Personal Send'
 }
 ```
 
@@ -199,15 +203,17 @@ Hi <name>,
 I wanted to reach out personally.
 ```
 
-placeholder `"name"`, theme `"dark"`, `seenSmsTip: false`.
+placeholder `"name"`, theme `"dark"`, `seenSmsTip: false`, `sendMode: "sms"`, `shortcutName: "Text Personal Send"`.
 
 **Load order** (`resolveStoredData` / `loadData`):
 
 1. If `text-personal:v2` parses as an object with a `lists` array → use it (`parseV2`). Invalid `activeListId` falls back to the first list. Empty `lists` becomes a fresh `"My list"`. If `directory` is missing (older v2 payloads), it is backfilled from every contact on every preset list, deduplicated by `phoneKey`. If `directory` is already stored, it is kept and any current list contacts missing from it are upserted in, so All Contacts stays a superset of the lists.
-2. Else if `text-personal:v1` parses → `migrateV1`: wrap `contacts` in one list named `"My list"`, copy `template`, `placeholder`, `theme`, `seenSmsTip`, and backfill `directory` from those contacts. Persist the v2 copy. **Do not delete** the v1 key.
+2. Else if `text-personal:v1` parses → `migrateV1`: wrap `contacts` in one list named `"My list"`, copy `template`, `placeholder`, `theme`, `seenSmsTip`, backfill `directory` from those contacts, and default `sendMode` to `'sms'` and `shortcutName` to `'Text Personal Send'`. Persist the v2 copy. **Do not delete** the v1 key.
 3. Else start from `emptyData()`.
 
 Corrupt JSON is treated as missing. If `localStorage` throws (quota, private mode), the app keeps running in memory.
+
+Older v2 payloads without `sendMode` or `shortcutName` still load: missing `sendMode` becomes `'sms'`, unknown `sendMode` values become `'sms'`, and a missing `shortcutName` becomes `'Text Personal Send'`. A stored blank Shortcut name is kept so the Install-tab field can be edited; URL building falls back to `'Text Personal Send'` when the name is blank or whitespace.
 
 **v1 shape** (legacy): `{ template, placeholder, theme, seenSmsTip, contacts: Contact[] }` — no `version`, no `lists`.
 
@@ -276,12 +282,25 @@ Saved templates in `localStorage` are left unchanged; first-name tokens are opt-
 
 iOS historically wants `&body=` (no `?`). Android wants `?body=`. Body is `encodeURIComponent`’d. Tests lock these two forms.
 
+**Apple Shortcut URL** (`buildShortcutUrl(shortcutName, phone, body)`), used when `sendMode === 'shortcut'`:
+
+```
+shortcuts://run-shortcut?name=${encodeURIComponent(name)}&input=text&text=${encodeURIComponent(JSON.stringify({ phone: normalizedPhone, body }))}
+```
+
+- `name` is the saved Shortcut name, or `'Text Personal Send'` if that value is blank/whitespace.
+- `phone` is `normalizePhone()`’d so international `+` numbers survive encoding.
+- The JSON payload is `{"phone":"...","body":"..."}`. `JSON.stringify` plus `encodeURIComponent` keeps multi-line bodies, emojis, and quotes intact.
+- The Shortcut is expected to **Get Dictionary from Input**, read `phone` and `body`, and **Send Message** with **Show When Run** off.
+
+The Install tab has a **Sending mode** card (Messages app vs Apple Shortcut), an editable Shortcut name, a 4-step iPhone setup guide, and a **Test Shortcut** form that launches the Shortcut with `"Test from Text Personal"`.
+
 **Queue** (`src/components/Queue.tsx`):
 
 1. Pending people are those with `messaged === false` and not in the list’s `excludedIds`, in list order.
 2. The focus card shows the current pending person (or a chosen “Up next” person via `focusId`).
 3. The **Message** box is an editable textarea. It shows that person’s `customMessage` when set, otherwise the live rendered template. Editing it saves a per-person override; **Reset to template** appears with an **Edited** pill while an override is active.
-4. **Text {name}** is an `<a href={smsHref}>`. The body is `customMessage` when set, otherwise the rendered template. Clicking it sets `awaitingId` so that when the user returns, a sheet asks **“Did you send the text to {name}?”** with **Not yet** / **Mark as sent**.
+4. **Text {name}** is an `<a href={sendHref}>`. In Messages-app mode, `sendHref` is the `sms:` URI. In Apple Shortcut mode, it is the `shortcuts://run-shortcut?...` URL. The body is `customMessage` when set, otherwise the rendered template. Clicking it sets `awaitingId` so that when the user returns, a sheet asks **“Did you send the text to {name}?”** with **Not yet** / **Mark as sent**. Shortcut mode shows **Sending via Shortcut: {name}** under the button.
 5. **Skip for now** rotates to the next pending person without changing sent flags (only shown when more than one person is pending).
 6. **Exclude** adds the current person to `excludedIds` and moves them into the Excluded section. They stay on the preset list and in All Contacts.
 7. **Mark as sent** sets `messaged: true` and `messagedAt: Date.now()` without opening Messages.
@@ -475,7 +494,7 @@ Guardrails for the next assistant or contributor:
 
 3. **Preserve iOS Safari standalone PWA ergonomics.** Keep `viewport-fit=cover`, safe-area padding, `apple-mobile-web-app-*` meta tags, apple-touch-icon, and the 430px phone column. Test Add to Home Screen in Safari, not only desktop Chrome.
 
-4. **Preserve `sms:` behavior.** iOS: `sms:NUMBER&body=...`. Android/others: `sms:NUMBER?body=...`. Keep `isIOS()` iPadOS detection. The Text control must remain a real link the OS can open. Keep the return-to-app “Did you send…?” confirmation. Do not mark someone sent solely because the link was tapped.
+4. **Preserve `sms:` behavior, and keep Shortcut mode optional.** Default `sendMode` is `'sms'`. iOS: `sms:NUMBER&body=...`. Android/others: `sms:NUMBER?body=...`. Keep `isIOS()` iPadOS detection. When `sendMode` is `'shortcut'`, the Text control must remain a real `shortcuts://run-shortcut?...` link whose `text` query is URI-encoded JSON `{"phone","body"}`. Keep the return-to-app “Did you send…?” confirmation in both modes. Do not mark someone sent solely because the link was tapped.
 
 5. **Stay client-only unless asked.** Do not add a backend, accounts, analytics/telemetry, or an SMS gateway / auto-send / bulk-send path unless the user explicitly requests it. Contact data stays in `localStorage`.
 
@@ -500,9 +519,9 @@ Guardrails for the next assistant or contributor:
 
 ## Tests
 
-`tests/checks.ts` is a single script of named assertions (lists, v1→v2 migration, Airtable-style CSV, SMS URIs, vCard, All Contacts directory, first-name placeholders, per-person custom messages, exclude/restore). `npm test` currently reports `232 passed, 0 failed` and exits non-zero on failure.
+`tests/checks.ts` is a single script of named assertions (lists, v1→v2 migration, Airtable-style CSV, SMS URIs, Apple Shortcut URLs, vCard, All Contacts directory, first-name placeholders, per-person custom messages, exclude/restore, sending-mode persistence, Text-tab Shortcut rendering). `npm test` exits non-zero on failure.
 
-Coverage includes: per-list progress, last-list delete, migration preference of v2 over v1, corrupt storage fallback, Airtable extra-column ignore and blank-phone skip, mobile-over-home phone headers, semicolon CSV, iOS vs Android `sms:` strings, Apple vCard mobile/iPhone preference, folded lines, quoted-printable, vCard 4 `tel:` URIs, v2 directory backfill, vCard/CSV re-import dedupe, All Contacts persistence after list removal, adding directory people onto a list without duplicating members, `extractFirstName` (`Last, First`, hyphenated names, empty input), first-name token rendering (`<first_name>`, `<first name>`, `<firstname>`, `{{...}}`, mixed with `<name>`, case-insensitivity), placeholder detection that treats `<first_name>` as personalized, per-person `customMessage` overrides (edit one contact without changing the template or other people, `sms:` body, reset to template, template changes, and `localStorage` persistence), and exclude/restore (queue removal without deleting the contact, persistence, completion when everyone is sent or excluded, and reset).
+Coverage includes: per-list progress, last-list delete, migration preference of v2 over v1, corrupt storage fallback, Airtable extra-column ignore and blank-phone skip, mobile-over-home phone headers, semicolon CSV, iOS vs Android `sms:` strings, Apple Shortcut URL encoding (newlines, emojis, quotes, international `+` numbers, blank-name fallback), Apple vCard mobile/iPhone preference, folded lines, quoted-printable, vCard 4 `tel:` URIs, v2 directory backfill, vCard/CSV re-import dedupe, All Contacts persistence after list removal, adding directory people onto a list without duplicating members, `extractFirstName` (`Last, First`, hyphenated names, empty input), first-name token rendering (`<first_name>`, `<first name>`, `<firstname>`, `{{...}}`, mixed with `<name>`, case-insensitivity), placeholder detection that treats `<first_name>` as personalized, per-person `customMessage` overrides (edit one contact without changing the template or other people, `sms:` body, reset to template, template changes, and `localStorage` persistence), exclude/restore (queue removal without deleting the contact, persistence, completion when everyone is sent or excluded, and reset), `sendMode` / `shortcutName` defaults and persistence, and Text-tab rendering that uses the Shortcut URL when Shortcut mode is active.
 
 ---
 

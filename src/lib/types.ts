@@ -1,4 +1,7 @@
 export type ThemePreference = 'system' | 'light' | 'dark';
+export type SendMode = 'sms' | 'shortcut';
+
+export const DEFAULT_SHORTCUT_NAME = 'Text Personal Send';
 
 export interface Contact {
   id: string;
@@ -41,6 +44,17 @@ export interface AppData {
   directory: Contact[];
   theme: ThemePreference;
   seenSmsTip: boolean;
+  /**
+   * How the Text button sends. `'sms'` opens the native Messages compose
+   * screen. `'shortcut'` launches an Apple Shortcut. Missing on older
+   * payloads → `'sms'`.
+   */
+  sendMode: SendMode;
+  /**
+   * Apple Shortcut name used when `sendMode` is `'shortcut'`. Missing on
+   * older payloads → `'Text Personal Send'`.
+   */
+  shortcutName: string;
 }
 
 /** Current storage key (v2 format with preset lists). */
@@ -94,6 +108,8 @@ export function emptyData(): AppData {
     directory: [],
     theme: 'dark',
     seenSmsTip: false,
+    sendMode: 'sms',
+    shortcutName: DEFAULT_SHORTCUT_NAME,
   };
 }
 

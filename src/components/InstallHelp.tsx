@@ -1,15 +1,37 @@
+import { useState } from 'react';
 import { isAndroid, isIOS, isStandalone } from '../lib/platform';
-import type { ThemePreference } from '../lib/types';
+import { buildShortcutUrl, resolveShortcutName } from '../lib/sms';
+import type { SendMode, ThemePreference } from '../lib/types';
+
+const TEST_SHORTCUT_BODY = 'Test from Text Personal';
 
 type Props = {
   theme: ThemePreference;
+  sendMode: SendMode;
+  shortcutName: string;
   onThemeChange: (theme: ThemePreference) => void;
+  onSendModeChange: (mode: SendMode) => void;
+  onShortcutNameChange: (name: string) => void;
 };
 
-export function InstallHelp({ theme, onThemeChange }: Props) {
+export function InstallHelp({
+  theme,
+  sendMode,
+  shortcutName,
+  onThemeChange,
+  onSendModeChange,
+  onShortcutNameChange,
+}: Props) {
   const installed = isStandalone();
   const ios = isIOS();
   const android = isAndroid();
+  const shortcutMode = sendMode === 'shortcut';
+  const activeShortcutName = resolveShortcutName(shortcutName);
+  const [testPhone, setTestPhone] = useState('');
+  const canTestShortcut = Boolean(testPhone.trim());
+  const testHref = canTestShortcut
+    ? buildShortcutUrl(shortcutName, testPhone, TEST_SHORTCUT_BODY)
+    : undefined;
 
   return (
     <section className="page">
@@ -69,12 +91,126 @@ export function InstallHelp({ theme, onThemeChange }: Props) {
 
       <article className="help-card">
         <h2>How sending works</h2>
-        <p>
-          The Text button opens your phone&apos;s Messages app with the number and
-          personalized text already filled in. You review it and tap Send yourself.
-          Nothing is sent in the background, and there is no bulk send.
-        </p>
+        {shortcutMode ? (
+          <p>
+            Apple Shortcut mode runs <strong>{activeShortcutName}</strong> with the
+            number and personalized text. After you set up the shortcut once, Text
+            can send from your own number without opening the Messages compose
+            screen. You still tap Text for each person, one at a time. There is no
+            bulk send.
+          </p>
+        ) : (
+          <p>
+            The Text button opens your phone&apos;s Messages app with the number and
+            personalized text already filled in. You review it and tap Send yourself.
+            Nothing is sent in the background, and there is no bulk send.
+          </p>
+        )}
       </article>
+
+      <fieldset className="help-card theme-fieldset send-mode-fieldset">
+        <legend>Sending mode</legend>
+        <div className="segmented" role="radiogroup" aria-label="Sending mode">
+          <label className={sendMode === 'sms' ? 'segmented-option is-active' : 'segmented-option'}>
+            <input
+              type="radio"
+              name="send-mode"
+              value="sms"
+              checked={sendMode === 'sms'}
+              onChange={() => onSendModeChange('sms')}
+            />
+            Messages app
+          </label>
+          <label className={sendMode === 'shortcut' ? 'segmented-option is-active' : 'segmented-option'}>
+            <input
+              type="radio"
+              name="send-mode"
+              value="shortcut"
+              checked={sendMode === 'shortcut'}
+              onChange={() => onSendModeChange('shortcut')}
+            />
+            Apple Shortcut
+          </label>
+        </div>
+
+        {shortcutMode ? (
+          <div className="shortcut-setup">
+            <label className="field">
+              <span className="field-label">Shortcut name</span>
+              <input
+                className="input shortcut-name-input"
+                value={shortcutName}
+                onChange={(event) => onShortcutNameChange(event.target.value)}
+                placeholder="Text Personal Send"
+                autoCapitalize="words"
+                autoCorrect="off"
+                spellCheck={false}
+              />
+              <span className="field-hint">
+                Must match the name of the shortcut in Apple&apos;s Shortcuts app.
+              </span>
+            </label>
+
+            <div>
+              <h3 className="shortcut-setup-title">Set up the shortcut once on iPhone</h3>
+              <ol className="steps">
+                <li>
+                  Open the <strong>Shortcuts</strong> app, tap <strong>+</strong>, and
+                  name it <strong>{activeShortcutName}</strong>.
+                </li>
+                <li>
+                  Add <strong>Get Dictionary from Input</strong> and set it to{' '}
+                  <strong>Shortcut Input</strong>.
+                </li>
+                <li>
+                  Add <strong>Get Dictionary Value</strong> for key <code>phone</code>,
+                  then add another <strong>Get Dictionary Value</strong> for key{' '}
+                  <code>body</code>.
+                </li>
+                <li>
+                  Add <strong>Send Message</strong>. Set Message to the <code>body</code>{' '}
+                  value and Recipients to the <code>phone</code> value. Tap the arrow
+                  (<strong>&gt;</strong>) on Send Message and turn{' '}
+                  <strong>Show When Run</strong> off.
+                </li>
+              </ol>
+            </div>
+
+            <div className="shortcut-test">
+              <h3 className="shortcut-setup-title">Test Shortcut</h3>
+              <p className="field-hint">
+                Send a harmless test message to your own number before texting a list.
+              </p>
+              <label className="field">
+                <span className="field-label">Your phone number</span>
+                <input
+                  className="input shortcut-test-phone"
+                  type="tel"
+                  inputMode="tel"
+                  autoComplete="tel"
+                  value={testPhone}
+                  onChange={(event) => setTestPhone(event.target.value)}
+                  placeholder="(415) 555-0142"
+                />
+              </label>
+              {testHref ? (
+                <a className="button button-secondary" href={testHref}>
+                  Send test text
+                </a>
+              ) : (
+                <button type="button" className="button button-secondary" disabled>
+                  Send test text
+                </button>
+              )}
+            </div>
+          </div>
+        ) : (
+          <p className="field-hint send-mode-hint-install">
+            Messages app is the default. Switch to Apple Shortcut if you want iPhone
+            texts to send from your own number without the compose screen.
+          </p>
+        )}
+      </fieldset>
 
       <fieldset className="help-card theme-fieldset">
         <legend>Appearance</legend>
