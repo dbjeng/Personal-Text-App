@@ -20,6 +20,11 @@ export interface PresetList {
   name: string;
   contacts: Contact[];
   createdAt: number;
+  /**
+   * Contact ids taken out of this list's Text-tab queue. The people stay on
+   * the preset list and in All Contacts. Missing on older payloads → [].
+   */
+  excludedIds: string[];
 }
 
 export interface AppData {
@@ -74,6 +79,7 @@ export function newList(name: string, contacts: Contact[] = []): PresetList {
     name: name.trim() || 'Untitled list',
     contacts,
     createdAt: Date.now(),
+    excludedIds: [],
   };
 }
 

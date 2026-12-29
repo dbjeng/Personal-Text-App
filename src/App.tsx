@@ -19,8 +19,11 @@ import {
   appendToList,
   createList,
   deleteList,
+  excludeContact,
   pendingCount,
   renameList,
+  resetActiveListProgress,
+  restoreContact,
   setActiveContacts,
   switchList,
   uniqueListName,
@@ -110,9 +113,15 @@ export default function App() {
   }
 
   function resetAll() {
-    setContacts(
-      contacts.map((contact) => ({ ...contact, messaged: false, messagedAt: null })),
-    );
+    setData((current) => resetActiveListProgress(current));
+  }
+
+  function excludeCurrent(id: string) {
+    setData((current) => excludeContact(current, activeList(current).id, id));
+  }
+
+  function restoreExcluded(id: string) {
+    setData((current) => restoreContact(current, activeList(current).id, id));
   }
 
   function changeCustomMessage(id: string, nextMessage: string) {
@@ -136,7 +145,7 @@ export default function App() {
 
     if (destination.kind === 'new') {
       const label = uniqueListName(withDirectory, destination.name);
-      const blankList = { id: '', name: '', contacts: [] as Contact[], createdAt: 0 };
+      const blankList = { id: '', name: '', contacts: [] as Contact[], createdAt: 0, excludedIds: [] as string[] };
       const { toAdd } = contactsNotAlreadyOnList(blankList, imported);
       setData(createList(withDirectory, label, toAdd));
       const count = `${toAdd.length} ${toAdd.length === 1 ? 'person' : 'people'}`;
@@ -207,6 +216,7 @@ export default function App() {
           <Queue
             key={list.id}
             contacts={contacts}
+            excludedIds={list.excludedIds ?? []}
             listName={list.name}
             listSwitcher={switcher}
             template={data.template}
@@ -215,6 +225,8 @@ export default function App() {
             onDismissTip={() => update({ seenSmsTip: true })}
             onMarkMessaged={markMessaged}
             onResetAll={resetAll}
+            onExclude={excludeCurrent}
+            onRestore={restoreExcluded}
             onCustomMessageChange={changeCustomMessage}
             onResetCustomMessage={resetCustomMessage}
             onAddPeople={() => setTab('people')}

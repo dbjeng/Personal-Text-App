@@ -352,6 +352,24 @@ code {
   margin-top: 14px;
 }
 
+.completion-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.completion-title {
+  margin: 0;
+  font-size: 1.2rem;
+  letter-spacing: -0.03em;
+  line-height: 1.2;
+  font-weight: 700;
+}
+
+.completion-card .button {
+  width: 100%;
+}
+
 .banner-success {
   background: var(--sent-soft);
   border-color: transparent;
@@ -550,6 +568,12 @@ code {
 .pill-sent {
   background: var(--sent-soft);
   color: var(--sent);
+}
+
+.pill-excluded {
+  background: var(--bg);
+  color: var(--ink-soft);
+  border: 1px solid var(--line);
 }
 
 .list-heading {
