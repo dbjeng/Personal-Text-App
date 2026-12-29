@@ -50,7 +50,7 @@ function applyTheme(theme: ThemePreference) {
 export default function App() {
   const [data, setData] = useState<AppData>(() => loadData());
   const [tab, setTab] = useState<Tab>('queue');
-  const tabbarRef = useRef<HTMLElement>(null);
+  const mainRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
     saveData(data);
@@ -66,26 +66,35 @@ export default function App() {
   }, [data.theme]);
 
   useEffect(() => {
-    const bar = tabbarRef.current;
-    const viewport = window.visualViewport;
-    if (!bar || !viewport) return;
+    mainRef.current?.scrollTo({ top: 0, left: 0 });
+  }, [tab]);
 
-    const pinToVisibleBottom = () => {
-      const gap = Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop);
-      bar.style.bottom = `${gap}px`;
+  useEffect(() => {
+    const main = mainRef.current;
+    if (!main) return;
+
+    const scrollFocusedFieldIntoView = () => {
+      const active = document.activeElement;
+      if (!(active instanceof HTMLElement) || !main.contains(active)) return;
+      if (!active.matches('input, textarea, select')) return;
+      active.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     };
 
-    pinToVisibleBottom();
-    viewport.addEventListener('resize', pinToVisibleBottom);
-    viewport.addEventListener('scroll', pinToVisibleBottom);
-    window.addEventListener('resize', pinToVisibleBottom);
-    window.addEventListener('orientationchange', pinToVisibleBottom);
+    const onFocusIn = (event: FocusEvent) => {
+      const target = event.target;
+      if (!(target instanceof HTMLElement)) return;
+      if (!target.matches('input, textarea, select')) return;
+      requestAnimationFrame(scrollFocusedFieldIntoView);
+    };
+
+    main.addEventListener('focusin', onFocusIn);
+    const viewport = window.visualViewport;
+    viewport?.addEventListener('resize', scrollFocusedFieldIntoView);
+    viewport?.addEventListener('scroll', scrollFocusedFieldIntoView);
     return () => {
-      viewport.removeEventListener('resize', pinToVisibleBottom);
-      viewport.removeEventListener('scroll', pinToVisibleBottom);
-      window.removeEventListener('resize', pinToVisibleBottom);
-      window.removeEventListener('orientationchange', pinToVisibleBottom);
-      bar.style.bottom = '';
+      main.removeEventListener('focusin', onFocusIn);
+      viewport?.removeEventListener('resize', scrollFocusedFieldIntoView);
+      viewport?.removeEventListener('scroll', scrollFocusedFieldIntoView);
     };
   }, []);
 
@@ -211,7 +220,7 @@ export default function App() {
 
   return (
     <div className="shell">
-      <main className="shell-main">
+      <main className="shell-main" ref={mainRef}>
         {tab === 'queue' ? (
           <Queue
             key={list.id}
@@ -266,7 +275,7 @@ export default function App() {
         ) : null}
       </main>
 
-      <nav className="tabbar" aria-label="Primary" ref={tabbarRef}>
+      <nav className="tabbar" aria-label="Primary">
         <div className="tabbar-inner">
           <TabButton
             label="Text"

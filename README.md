@@ -137,7 +137,7 @@ There is **no** checked-in `manifest.webmanifest` or `sw.js`. `vite-plugin-pwa` 
 | **Template** | `template` | `TemplateEditor` | Shared message and placeholder word |
 | **Install** | `install` | `InstallHelp` | Home-screen instructions + Light / Dark / System |
 
-The Text tab badge shows how many people in the **active list** are still in the queue: not sent and not excluded (`pendingCount`). Layout is a phone-width column (`.shell { max-width: 430px }`) with a fixed bottom tab bar and safe-area padding.
+The Text tab badge shows how many people in the **active list** are still in the queue: not sent and not excluded (`pendingCount`). Layout is a locked phone-width column (`.shell { max-width: 430px }`): `html`, `body`, and `#root` stay viewport-sized with no document scroll, only `<main>` scrolls, and the bottom tab bar is a non-scrolling footer with safe-area padding. Switching tabs resets the main scroll position.
 
 ### Data model & `localStorage` schema
 
