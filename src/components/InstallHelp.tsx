@@ -1,9 +1,25 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { isAndroid, isIOS, isStandalone } from '../lib/platform';
 import { buildShortcutBatchUrl, resolveShortcutName } from '../lib/sms';
 import type { SendMode, ThemePreference } from '../lib/types';
 
 const TEST_SHORTCUT_BODY = 'Test from Text Personal';
+
+function ShortcutVar({ children }: { children: ReactNode }) {
+  return <span className="shortcut-var">{children}</span>;
+}
+
+function ShortcutBlock({
+  indent = false,
+  children,
+}: {
+  indent?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <div className={indent ? 'shortcut-block is-indented' : 'shortcut-block'}>{children}</div>
+  );
+}
 
 type Props = {
   theme: ThemePreference;
@@ -152,59 +168,101 @@ export function InstallHelp({
               </span>
             </label>
 
-            <div>
+            <div className="shortcut-guide">
               <h3 className="shortcut-setup-title">Set up the shortcut once on iPhone</h3>
-              <p className="field-hint">
-                One shortcut handles both the test below and batch sending. Follow
-                these steps exactly so Shortcuts does not auto-chain the wrong
-                variable.
+              <p className="shortcut-brief">
+                Open <strong>Shortcuts</strong> → tap <strong>+</strong> → name it{' '}
+                <strong>{activeShortcutName}</strong> → add these 6 actions in order.
               </p>
-              <ol className="steps shortcut-steps">
+              <ol className="shortcut-action-order">
                 <li>
-                  Open <strong>Shortcuts</strong>, tap <strong>+</strong>, and name it{' '}
-                  <strong>{activeShortcutName}</strong>.
+                  <strong>Get Dictionary from Input</strong>
                 </li>
                 <li>
-                  Add <strong>Get Dictionary from Input</strong>. Tap{' '}
-                  <strong>Input</strong> and pick <strong>Shortcut Input</strong>.
+                  <strong>Get Dictionary Value</strong>
                 </li>
                 <li>
-                  Add <strong>Get Dictionary Value</strong>. Set Key to{' '}
-                  <code>messages</code> in <strong>Dictionary</strong>.
+                  <strong>Repeat with Each</strong>
                 </li>
                 <li>
-                  Add <strong>Repeat with Each</strong>. Make sure it says{' '}
-                  <strong>Repeat with each item in Dictionary Value</strong>.
+                  <strong>Get Dictionary Value</strong>
                 </li>
                 <li>
-                  Inside the Repeat block, add these three actions:
-                  <ol className="steps shortcut-inner-steps">
-                    <li>
-                      <strong>Get Dictionary Value</strong>: Key = <code>phone</code>,
-                      Dictionary = <strong>Repeat Item</strong>.
-                    </li>
-                    <li>
-                      <strong>Get Dictionary Value</strong>: Key = <code>body</code>,
-                      Dictionary = <strong>Repeat Item</strong>. Important: tap the
-                      blue variable and change it from <strong>Dictionary Value</strong>{' '}
-                      to <strong>Repeat Item</strong>.
-                    </li>
-                    <li>
-                      <strong>Send Message</strong>: tap <strong>Message</strong> →{' '}
-                      <strong>Select Variable</strong> → pick the{' '}
-                      <strong>Dictionary Value</strong> under <code>body</code>. Tap{' '}
-                      <strong>Recipients</strong> → <strong>Select Variable</strong> →
-                      pick the <strong>Dictionary Value</strong> under{' '}
-                      <code>phone</code>. Tap <strong>&gt;</strong> and turn{' '}
-                      <strong>Show When Run</strong> off.
-                    </li>
-                  </ol>
+                  <strong>Get Dictionary Value</strong>
                 </li>
                 <li>
-                  Make sure <strong>End Repeat</strong> is at the bottom, then test
-                  with your own number below.
+                  <strong>Send Message</strong>
                 </li>
               </ol>
+              <p className="field-hint">
+                Put the last three actions inside Repeat. Then make every block match
+                the finished shortcut below.
+              </p>
+
+              <div className="shortcut-blueprint" aria-label="Finished Shortcut">
+                <p className="shortcut-blueprint-title">Finished Shortcut</p>
+                <ShortcutBlock>
+                  Get dictionary from <ShortcutVar>Shortcut Input</ShortcutVar>
+                </ShortcutBlock>
+                <ShortcutBlock>
+                  Get Value for <ShortcutVar>messages</ShortcutVar> in{' '}
+                  <ShortcutVar>Dictionary</ShortcutVar>
+                </ShortcutBlock>
+                <ShortcutBlock>
+                  Repeat with each item in <ShortcutVar>Dictionary Value</ShortcutVar>
+                </ShortcutBlock>
+                <div className="shortcut-loop">
+                  <ShortcutBlock indent>
+                    Get Value for <ShortcutVar>phone</ShortcutVar> in{' '}
+                    <ShortcutVar>Repeat Item</ShortcutVar>
+                  </ShortcutBlock>
+                  <ShortcutBlock indent>
+                    Get Value for <ShortcutVar>body</ShortcutVar> in{' '}
+                    <ShortcutVar>Repeat Item</ShortcutVar>
+                  </ShortcutBlock>
+                  <ShortcutBlock indent>
+                    Send <ShortcutVar>Dictionary Value</ShortcutVar>{' '}
+                    <span className="shortcut-from">(from body)</span> to{' '}
+                    <ShortcutVar>Dictionary Value</ShortcutVar>{' '}
+                    <span className="shortcut-from">(from phone)</span>
+                    <span className="shortcut-block-note">
+                      tap <strong>&gt;</strong> → <strong>Show When Run</strong>{' '}
+                      <strong>OFF</strong>
+                    </span>
+                  </ShortcutBlock>
+                </div>
+                <ShortcutBlock>End Repeat</ShortcutBlock>
+              </div>
+
+              <aside className="shortcut-quirks" aria-labelledby="shortcut-quirks-title">
+                <h4 id="shortcut-quirks-title">Watch out for 3 Shortcuts quirks</h4>
+                <ul>
+                  <li>
+                    <strong>Both indented blocks must say in Repeat Item:</strong>{' '}
+                    Apple Shortcuts often auto-fills <ShortcutVar>Dictionary</ShortcutVar>{' '}
+                    or <ShortcutVar>Dictionary Value</ShortcutVar>. Tap that blue chip →{' '}
+                    <strong>Clear</strong> → pick <ShortcutVar>Repeat Item</ShortcutVar> as
+                    the dictionary.
+                  </li>
+                  <li>
+                    <strong>
+                      Use Select Variable on Send Message (don&apos;t type body or
+                      phone):
+                    </strong>{' '}
+                    Tap the message field → <strong>Select Variable</strong> → tap the{' '}
+                    <ShortcutVar>Dictionary Value</ShortcutVar> under Get Value for
+                    body. Do the same on <strong>Recipients</strong> (tap or
+                    press-and-hold → <strong>Select Variable</strong>) for the{' '}
+                    <ShortcutVar>Dictionary Value</ShortcutVar> under Get Value for
+                    phone.
+                  </li>
+                  <li>
+                    <strong>Turn off the popup:</strong> Tap <strong>&gt;</strong> on{' '}
+                    <strong>Send Message</strong> and toggle{' '}
+                    <strong>Show When Run</strong> <strong>OFF</strong>.
+                  </li>
+                </ul>
+              </aside>
             </div>
 
             <div className="shortcut-test">

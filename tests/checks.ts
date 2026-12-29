@@ -49,6 +49,7 @@ import {
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { Queue } from '../src/components/Queue';
+import { InstallHelp } from '../src/components/InstallHelp';
 import {
   buildShortcutBatchPayload,
   buildShortcutBatchUrl,
@@ -1340,6 +1341,87 @@ function eq(name: string, actual: unknown, expected: unknown) {
   check('switching back to sms mode restores one-by-one Text', smsQueuedMarkup.includes('Text Maya Chen'));
   check('sms mode ignores Ready to send batch UI', !smsQueuedMarkup.includes('Ready to send'));
   check('sms mode with queued ids still uses sms: links', smsQueuedMarkup.includes('href="sms:'));
+
+  const installNoop = () => {};
+  const installProps = {
+    theme: 'dark' as const,
+    sendMode: 'sms' as const,
+    shortcutName: DEFAULT_SHORTCUT_NAME,
+    onThemeChange: installNoop,
+    onSendModeChange: installNoop,
+    onShortcutNameChange: installNoop,
+  };
+  const smsInstallMarkup = renderToStaticMarkup(createElement(InstallHelp, installProps));
+  check('sms Install tab hides the Shortcut setup guide', !smsInstallMarkup.includes('Finished Shortcut'));
+  check('sms Install tab hides Shortcuts quirks', !smsInstallMarkup.includes('Watch out for 3 Shortcuts quirks'));
+
+  const shortcutInstallMarkup = renderToStaticMarkup(
+    createElement(InstallHelp, { ...installProps, sendMode: 'shortcut' }),
+  );
+  check(
+    'shortcut Install tab keeps setup brief',
+    shortcutInstallMarkup.includes('add these 6 actions in order'),
+  );
+  check(
+    'shortcut Install tab names the default shortcut',
+    shortcutInstallMarkup.includes('Text Personal Send'),
+  );
+  check('shortcut Install tab shows the finished blueprint', shortcutInstallMarkup.includes('Finished Shortcut'));
+  check(
+    'blueprint starts with Get dictionary from Shortcut Input',
+    shortcutInstallMarkup.includes('Get dictionary from') &&
+      shortcutInstallMarkup.includes('Shortcut Input'),
+  );
+  check(
+    'blueprint reads messages from Dictionary',
+    shortcutInstallMarkup.includes('Get Value for') &&
+      shortcutInstallMarkup.includes('messages') &&
+      shortcutInstallMarkup.includes('Dictionary'),
+  );
+  check(
+    'blueprint repeats over Dictionary Value',
+    shortcutInstallMarkup.includes('Repeat with each item in') &&
+      shortcutInstallMarkup.includes('Dictionary Value'),
+  );
+  check(
+    'blueprint indents phone and body from Repeat Item',
+    shortcutInstallMarkup.includes('Get Value for') &&
+      shortcutInstallMarkup.includes('phone') &&
+      shortcutInstallMarkup.includes('body') &&
+      shortcutInstallMarkup.includes('Repeat Item') &&
+      shortcutInstallMarkup.includes('is-indented'),
+  );
+  check(
+    'blueprint Send Message uses Dictionary Value from body and phone',
+    shortcutInstallMarkup.includes('Send') &&
+      shortcutInstallMarkup.includes('(from body)') &&
+      shortcutInstallMarkup.includes('(from phone)') &&
+      shortcutInstallMarkup.includes('Show When Run'),
+  );
+  check('blueprint ends with End Repeat', shortcutInstallMarkup.includes('End Repeat'));
+  check(
+    'shortcut Install tab lists the three Shortcuts quirks',
+    shortcutInstallMarkup.includes('Watch out for 3 Shortcuts quirks') &&
+      shortcutInstallMarkup.includes('Both indented blocks must say') &&
+      shortcutInstallMarkup.includes('Use Select Variable on Send Message') &&
+      shortcutInstallMarkup.includes('Turn off the popup'),
+  );
+  check(
+    'quirks tell people to pick Repeat Item after Clear',
+    shortcutInstallMarkup.includes('Clear') && shortcutInstallMarkup.includes('Repeat Item'),
+  );
+
+  const customInstallMarkup = renderToStaticMarkup(
+    createElement(InstallHelp, {
+      ...installProps,
+      sendMode: 'shortcut',
+      shortcutName: 'My Sender',
+    }),
+  );
+  check(
+    'shortcut setup brief uses the saved shortcut name',
+    customInstallMarkup.includes('My Sender'),
+  );
 }
 
 // ---------- Shortcut batch queue ----------
