@@ -1,7 +1,39 @@
 import { activeList, newList, type AppData, type Contact, type PresetList } from './types';
 
+/** Keep only unique excluded ids that still belong to someone on the list. */
+export function pruneExcludedIds(list: PresetList): PresetList {
+  const valid = new Set(list.contacts.map((contact) => contact.id));
+  const seen = new Set<string>();
+  const excludedIds: string[] = [];
+  for (const id of list.excludedIds ?? []) {
+    if (typeof id !== 'string' || !valid.has(id) || seen.has(id)) continue;
+    seen.add(id);
+    excludedIds.push(id);
+  }
+  return { ...list, excludedIds };
+}
+
+export function excludedIdSet(list: PresetList): Set<string> {
+  return new Set(pruneExcludedIds(list).excludedIds);
+}
+
+export function isExcluded(list: PresetList, contactId: string): boolean {
+  return excludedIdSet(list).has(contactId);
+}
+
+/** People still waiting in the Text-tab queue: not sent and not excluded. */
+export function pendingContacts(list: PresetList): Contact[] {
+  const excluded = excludedIdSet(list);
+  return list.contacts.filter((contact) => !contact.messaged && !excluded.has(contact.id));
+}
+
 export function pendingCount(list: PresetList): number {
-  return list.contacts.filter((contact) => !contact.messaged).length;
+  return pendingContacts(list).length;
+}
+
+/** True when every person on the list is either sent or excluded. */
+export function queueIsComplete(list: PresetList): boolean {
+  return list.contacts.length > 0 && pendingCount(list) === 0;
 }
 
 export function switchList(data: AppData, listId: string): AppData {
@@ -44,7 +76,9 @@ export function deleteList(data: AppData, listId: string): AppData {
 export function setListContacts(data: AppData, listId: string, contacts: Contact[]): AppData {
   return {
     ...data,
-    lists: data.lists.map((list) => (list.id === listId ? { ...list, contacts } : list)),
+    lists: data.lists.map((list) =>
+      list.id === listId ? pruneExcludedIds({ ...list, contacts }) : list,
+    ),
   };
 }
 
@@ -56,6 +90,54 @@ export function appendToList(data: AppData, listId: string, contacts: Contact[])
   const list = data.lists.find((item) => item.id === listId);
   if (!list) return data;
   return setListContacts(data, listId, [...list.contacts, ...contacts]);
+}
+
+function updateList(data: AppData, listId: string, update: (list: PresetList) => PresetList): AppData {
+  if (!data.lists.some((list) => list.id === listId)) return data;
+  return {
+    ...data,
+    lists: data.lists.map((list) => (list.id === listId ? pruneExcludedIds(update(list)) : list)),
+  };
+}
+
+/**
+ * Take a person out of this list's queue without removing them from the
+ * preset list or All Contacts.
+ */
+export function excludeContact(data: AppData, listId: string, contactId: string): AppData {
+  return updateList(data, listId, (list) => {
+    if (!list.contacts.some((contact) => contact.id === contactId)) return list;
+    if (list.excludedIds.includes(contactId)) return list;
+    return { ...list, excludedIds: [...list.excludedIds, contactId] };
+  });
+}
+
+/** Put an excluded person back into the queue as not-yet-sent. */
+export function restoreContact(data: AppData, listId: string, contactId: string): AppData {
+  return updateList(data, listId, (list) => ({
+    ...list,
+    excludedIds: list.excludedIds.filter((id) => id !== contactId),
+    contacts: list.contacts.map((contact) =>
+      contact.id === contactId ? { ...contact, messaged: false, messagedAt: null } : contact,
+    ),
+  }));
+}
+
+/** Clear sent marks and excluded ids so the list can be worked again. */
+export function resetListProgress(data: AppData, listId: string): AppData {
+  return updateList(data, listId, (list) => ({
+    ...list,
+    excludedIds: [],
+    contacts: list.contacts.map((contact) => ({
+      ...contact,
+      messaged: false,
+      messagedAt: null,
+    })),
+  }));
+}
+
+export function resetActiveListProgress(data: AppData): AppData {
+  return resetListProgress(data, activeList(data).id);
 }
 
 /** Suggest a unique list name based on a desired name. */

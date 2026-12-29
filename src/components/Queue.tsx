@@ -1,12 +1,13 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { avatarColor, initials } from '../lib/format';
+import { hasCustomMessage, messageForContact } from '../lib/message';
 import { isIOS } from '../lib/platform';
 import { buildSmsHref, formatPhoneDisplay } from '../lib/sms';
-import { personalize } from '../lib/template';
 import type { Contact } from '../lib/types';
 
 type Props = {
   contacts: Contact[];
+  excludedIds: string[];
   listName: string;
   listSwitcher: ReactNode;
   template: string;
@@ -15,12 +16,17 @@ type Props = {
   onDismissTip: () => void;
   onMarkMessaged: (id: string, messaged: boolean) => void;
   onResetAll: () => void;
+  onExclude: (id: string) => void;
+  onRestore: (id: string) => void;
+  onCustomMessageChange: (id: string, message: string) => void;
+  onResetCustomMessage: (id: string) => void;
   onAddPeople: () => void;
   onEditTemplate: () => void;
 };
 
 export function Queue({
   contacts,
+  excludedIds,
   listName,
   listSwitcher,
   template,
@@ -29,12 +35,19 @@ export function Queue({
   onDismissTip,
   onMarkMessaged,
   onResetAll,
+  onExclude,
+  onRestore,
+  onCustomMessageChange,
+  onResetCustomMessage,
   onAddPeople,
   onEditTemplate,
 }: Props) {
   const ios = useMemo(() => isIOS(), []);
-  const pending = contacts.filter((contact) => !contact.messaged);
-  const sent = contacts.filter((contact) => contact.messaged);
+  const excluded = useMemo(() => new Set(excludedIds ?? []), [excludedIds]);
+  const pending = contacts.filter((contact) => !contact.messaged && !excluded.has(contact.id));
+  const sent = contacts.filter((contact) => contact.messaged && !excluded.has(contact.id));
+  const excludedPeople = contacts.filter((contact) => excluded.has(contact.id));
+  const messageRef = useRef<HTMLTextAreaElement>(null);
 
   const [focusId, setFocusId] = useState<string | null>(null);
   const [awaitingId, setAwaitingId] = useState<string | null>(null);
@@ -51,12 +64,18 @@ export function Queue({
     }
   }, [focusId, pending]);
 
-  const preview = current
-    ? personalize(template, current.name, placeholder)
-    : personalize(template, 'Alex', placeholder);
+  const message = current ? messageForContact(current, template, placeholder) : '';
+  const customized = Boolean(current && hasCustomMessage(current));
   const canText = Boolean(current && current.phone.trim());
   const smsHref =
-    current && canText ? buildSmsHref(current.phone, preview, ios) : undefined;
+    current && canText ? buildSmsHref(current.phone, message, ios) : undefined;
+
+  useEffect(() => {
+    const el = messageRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.max(el.scrollHeight, 148)}px`;
+  }, [message, current?.id]);
 
   function skip() {
     if (!current || pending.length < 2) return;
@@ -82,7 +101,9 @@ export function Queue({
           {contacts.length === 0
             ? `Add people to ${listName}, then text them one at a time.`
             : pending.length === 0
-              ? `Everyone in ${listName} has been marked as sent.`
+              ? excludedPeople.length > 0
+                ? `Everyone in ${listName} has been marked as sent or excluded.`
+                : `Everyone in ${listName} has been marked as sent.`
               : `${pending.length} of ${contacts.length} left to text in ${listName}.`}
         </p>
       </header>
@@ -116,8 +137,15 @@ export function Queue({
       ) : null}
 
       {contacts.length > 0 && pending.length === 0 ? (
-        <div className="empty-card">
-          <p>Nice work. You can reset the sent marks when you want to go through the list again.</p>
+        <div className="empty-card completion-card">
+          <h2 className="completion-title">Everyone has been texted! 🎉</h2>
+          <p>
+            {excludedPeople.length > 0 && sent.length > 0
+              ? `Everyone in ${listName} is marked as sent or excluded. Review the lists below, restore anyone you still need to text, or start over.`
+              : excludedPeople.length > 0
+                ? `Everyone in ${listName} is excluded from this round. Restore someone below, or start over.`
+                : `Everyone in ${listName} is marked as sent. Review the list below, or start over.`}
+          </p>
           {confirmReset ? (
             <div className="toolbar">
               <button
@@ -140,7 +168,7 @@ export function Queue({
             </div>
           ) : (
             <button type="button" className="button button-secondary" onClick={() => setConfirmReset(true)}>
-              Mark everyone as not yet
+              Start the list over
             </button>
           )}
         </div>
@@ -165,9 +193,36 @@ export function Queue({
             </div>
           </div>
 
-          <div className="preview-card preview-embedded">
-            <div className="preview-label">Message preview</div>
-            <pre className="preview-body">{preview || 'Your template is empty.'}</pre>
+          <div className="message-editor">
+            <div className="message-header">
+              <label className="preview-label message-label" htmlFor="queue-message">
+                Message
+              </label>
+              {customized ? (
+                <>
+                  <span className="pill pill-edited">Edited</span>
+                  <button
+                    type="button"
+                    className="text-button message-reset"
+                    onClick={() => onResetCustomMessage(current.id)}
+                  >
+                    Reset to template
+                  </button>
+                </>
+              ) : null}
+            </div>
+            <textarea
+              id="queue-message"
+              ref={messageRef}
+              className="queue-message"
+              value={message}
+              onChange={(event) => onCustomMessageChange(current.id, event.target.value)}
+              rows={6}
+              spellCheck
+              autoCorrect="on"
+              autoCapitalize="sentences"
+              placeholder="Write a message for this person"
+            />
           </div>
 
           {smsHref ? (
@@ -186,6 +241,13 @@ export function Queue({
                 Skip for now
               </button>
             ) : null}
+            <button
+              type="button"
+              className="button button-secondary"
+              onClick={() => onExclude(current.id)}
+            >
+              Exclude
+            </button>
             <button
               type="button"
               className="button button-secondary"
@@ -231,8 +293,8 @@ export function Queue({
         </div>
       ) : null}
 
-      {sent.length > 0 && pending.length > 0 ? (
-        <details className="sent-details">
+      {sent.length > 0 ? (
+        <details className="sent-details" open={pending.length === 0}>
           <summary>
             {sent.length} already marked as sent
           </summary>
@@ -258,14 +320,41 @@ export function Queue({
         </details>
       ) : null}
 
-      {sent.length > 0 && pending.length > 0 && !confirmReset ? (
+      {excludedPeople.length > 0 ? (
+        <details className="sent-details" open={pending.length === 0}>
+          <summary>
+            {excludedPeople.length} excluded
+          </summary>
+          <ul className="people-list compact">
+            {excludedPeople.map((contact) => (
+              <li key={contact.id} className="person-row">
+                <span className="person-copy">
+                  <span className="person-name">
+                    {contact.name}
+                    <span className="pill pill-excluded">Excluded</span>
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  className="button button-ghost"
+                  onClick={() => onRestore(contact.id)}
+                >
+                  Restore
+                </button>
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
+
+      {(sent.length > 0 || excludedPeople.length > 0) && pending.length > 0 && !confirmReset ? (
         <button type="button" className="text-button reset-link" onClick={() => setConfirmReset(true)}>
-          Reset all sent marks
+          Reset sent and excluded
         </button>
       ) : null}
       {confirmReset && pending.length > 0 ? (
         <div className="banner">
-          Reset sent marks for everyone?
+          Reset sent and excluded people for this list?
           <div className="toolbar">
             <button
               type="button"

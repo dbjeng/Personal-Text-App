@@ -7,6 +7,11 @@ export interface Contact {
   notes: string;
   messaged: boolean;
   messagedAt: number | null;
+  /**
+   * Optional per-list message override. When unset, the Text tab uses the
+   * live rendered shared template for this person.
+   */
+  customMessage?: string;
 }
 
 /** A named preset list of people, with its own sent/unsent progress. */
@@ -15,6 +20,11 @@ export interface PresetList {
   name: string;
   contacts: Contact[];
   createdAt: number;
+  /**
+   * Contact ids taken out of this list's Text-tab queue. The people stay on
+   * the preset list and in All Contacts. Missing on older payloads → [].
+   */
+  excludedIds: string[];
 }
 
 export interface AppData {
@@ -69,6 +79,7 @@ export function newList(name: string, contacts: Contact[] = []): PresetList {
     name: name.trim() || 'Untitled list',
     contacts,
     createdAt: Date.now(),
+    excludedIds: [],
   };
 }
 

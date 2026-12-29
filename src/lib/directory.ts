@@ -1,4 +1,5 @@
 import { normalizePhone } from './sms';
+import { pruneExcludedIds } from './lists';
 import { newContact, type AppData, type Contact, type PresetList } from './types';
 
 export interface DirectoryUpsertStats {
@@ -257,14 +258,16 @@ export function updateDirectoryContact(
     }
   }
 
-  const lists = data.lists.map((list) => ({
-    ...list,
-    contacts: list.contacts.map((contact) => {
-      const key = phoneKey(contact.phone);
-      const matches = oldKey ? key === oldKey : contact.id === id;
-      return matches ? { ...contact, name, phone, notes } : contact;
+  const lists = data.lists.map((list) =>
+    pruneExcludedIds({
+      ...list,
+      contacts: list.contacts.map((contact) => {
+        const key = phoneKey(contact.phone);
+        const matches = oldKey ? key === oldKey : contact.id === id;
+        return matches ? { ...contact, name, phone, notes } : contact;
+      }),
     }),
-  }));
+  );
 
   return { ...data, directory, lists };
 }
@@ -276,13 +279,15 @@ export function removeDirectoryContact(data: AppData, id: string): AppData {
   return {
     ...data,
     directory: data.directory.filter((contact) => contact.id !== id),
-    lists: data.lists.map((list) => ({
-      ...list,
-      contacts: list.contacts.filter((contact) => {
-        if (key) return phoneKey(contact.phone) !== key;
-        return contact.name.trim().toLowerCase() !== current.name.trim().toLowerCase();
+    lists: data.lists.map((list) =>
+      pruneExcludedIds({
+        ...list,
+        contacts: list.contacts.filter((contact) => {
+          if (key) return phoneKey(contact.phone) !== key;
+          return contact.name.trim().toLowerCase() !== current.name.trim().toLowerCase();
+        }),
       }),
-    })),
+    ),
   };
 }
 

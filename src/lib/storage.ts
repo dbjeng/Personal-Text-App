@@ -1,4 +1,5 @@
 import { backfillDirectory } from './directory';
+import { pruneExcludedIds } from './lists';
 import {
   DEFAULT_LIST_NAME,
   DEFAULT_TEMPLATE,
@@ -32,7 +33,7 @@ function asContact(value: unknown): Contact | null {
   const phone = asString(record.phone);
   const id = asString(record.id) || crypto.randomUUID();
   if (!name && !phone) return null;
-  return {
+  const contact: Contact = {
     id,
     name,
     phone,
@@ -40,6 +41,10 @@ function asContact(value: unknown): Contact | null {
     messaged: asBoolean(record.messaged),
     messagedAt: typeof record.messagedAt === 'number' ? record.messagedAt : null,
   };
+  if (typeof record.customMessage === 'string') {
+    contact.customMessage = record.customMessage;
+  }
+  return contact;
 }
 
 function asContacts(value: unknown): Contact[] {
@@ -48,15 +53,21 @@ function asContacts(value: unknown): Contact[] {
     : [];
 }
 
+function asExcludedIds(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((id): id is string => typeof id === 'string' && id.length > 0);
+}
+
 function asList(value: unknown): PresetList | null {
   if (!value || typeof value !== 'object') return null;
   const record = value as Record<string, unknown>;
-  return {
+  return pruneExcludedIds({
     id: asString(record.id) || crypto.randomUUID(),
     name: asString(record.name).trim() || 'Untitled list',
     contacts: asContacts(record.contacts),
     createdAt: typeof record.createdAt === 'number' ? record.createdAt : Date.now(),
-  };
+    excludedIds: asExcludedIds(record.excludedIds),
+  });
 }
 
 function parseJson(raw: string | null): Record<string, unknown> | null {
