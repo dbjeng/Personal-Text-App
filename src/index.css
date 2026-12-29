@@ -217,6 +217,26 @@ code {
   line-height: 1.45;
 }
 
+.token-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.token-chip {
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 650;
+}
+
+.token-chip:active {
+  border-color: var(--accent);
+}
+
 .button {
   display: inline-flex;
   align-items: center;

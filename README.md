@@ -2,7 +2,7 @@
 
 A phone-installable Progressive Web App for sending personalized text messages **one person at a time**.
 
-You write a message template with a placeholder such as `<name>` or `{{name}}`, keep one or more lists of people, and tap **Text** next to each person. That opens the phone’s native Messages app with their number and the filled-in message already there. You review it and tap Send yourself. Every person you add or import is also saved in a persistent **All Contacts** directory, so you can re-import an updated iPhone `.vcf` without creating duplicates and add people from that directory onto any preset list.
+You write a message template with a placeholder such as `<name>` or `{{name}}` for the full name, or `<first_name>` / `{{first_name}}` for a first-name greeting, keep one or more lists of people, and tap **Text** next to each person. That opens the phone’s native Messages app with their number and the filled-in message already there. You review it and tap Send yourself. Every person you add or import is also saved in a persistent **All Contacts** directory, so you can re-import an updated iPhone `.vcf` without creating duplicates and add people from that directory onto any preset list.
 
 This README is written so another AI assistant or a new developer can pick up the project with no prior context.
 
@@ -102,7 +102,7 @@ Personal-Text-App/
 │   │   ├── AllContacts.tsx        # All Contacts directory: search, select, add to list
 │   │   ├── ImportSheet.tsx        # CSV column-mapping sheet + vCard preview sheet
 │   │   ├── ListSwitcher.tsx       # Create / rename / delete / switch preset lists
-│   │   ├── TemplateEditor.tsx     # Template + placeholder word + live preview
+│   │   ├── TemplateEditor.tsx     # Template + placeholder chips + live preview
 │   │   ├── InstallHelp.tsx        # Install steps, sending explanation, theme switcher
 │   │   └── Icons.tsx              # Inline SVG tab and button icons
 │   └── lib/
@@ -110,13 +110,13 @@ Personal-Text-App/
 │       ├── storage.ts             # load/save, v2 parse, v1→v2 migration, directory backfill
 │       ├── lists.ts               # List CRUD and per-list contact updates
 │       ├── directory.ts           # All Contacts upsert, backfill, add-to-list
-│       ├── template.ts            # Placeholder replacement
+│       ├── template.ts            # Placeholder replacement and first-name extraction
 │       ├── sms.ts                 # Phone normalize/display + sms: URI builder
 │       ├── csv.ts                 # CSV parse, column detect, mapping, export
 │       ├── vcard.ts               # vCard 2.1 / 3.0 / 4.0 parser
 │       ├── platform.ts            # isIOS / isAndroid / isStandalone
 │       └── format.ts              # Initials and avatar color
-└── tests/checks.ts                # Assertion suite (lists, migration, CSV, SMS, vCard, directory)
+└── tests/checks.ts                # Assertion suite (lists, migration, CSV, SMS, vCard, directory, first-name templates)
 ```
 
 There is **no** checked-in `manifest.webmanifest` or `sw.js`. `vite-plugin-pwa` emits `dist/manifest.webmanifest`, `dist/sw.js`, `dist/registerSW.js`, and the Workbox runtime during `npm run build`. `registerSW.js` registers `/Personal-Text-App/sw.js` with scope `/Personal-Text-App/`.
@@ -214,14 +214,25 @@ Corrupt JSON is treated as missing. If `localStorage` throws (quota, private mod
 
 `src/lib/template.ts` → `personalize(template, name, placeholder = 'name')`.
 
-- Replaces both `<placeholder>` and `{{placeholder}}`.
+- Replaces both `<placeholder>` and `{{placeholder}}` with the stored full name.
+- Also replaces first-name tokens: `<first_name>`, `<first name>`, `<firstname>`, `{{first_name}}`, `{{first name}}`, and `{{firstname}}`.
 - Matching is **case-insensitive** (`gi`).
-- Optional whitespace inside the delimiters is allowed: `< name >`, `{{ NAME }}`.
+- Optional whitespace inside the delimiters is allowed: `< name >`, `{{ NAME }}`, `< first_name >`.
 - The placeholder word is regex-escaped. Empty/whitespace placeholder falls back to `name`.
-- The Template tab lets the user change the placeholder word (stored as `AppData.placeholder`).
-- Live preview uses the first pending named contact, else the first contact, else `"Alex"`.
+- First-name tokens are built in and stay available even when the user changes the placeholder word.
+- The Template tab lets the user change the placeholder word (stored as `AppData.placeholder`) and insert `<first_name>` or the current full-name token with one-tap chips.
+- `templateHasPlaceholder(template, placeholder)` treats a template as personalized when it contains the full-name placeholder **or** any first-name token, so a `<first_name>`-only message is not flagged as missing a placeholder.
+- Live preview on the Template tab uses the first contact in the active list when that name is a full name, otherwise the sample full name `"Maya Lin"`, so `<first_name>` and `<name>` render differently.
 
-Example: template `Hi <NAME> and {{name}}` with name `Maya` becomes `Hi Maya and Maya`.
+**First-name extraction** (`extractFirstName(name)`):
+
+- Trims whitespace and returns `""` for empty or whitespace-only names.
+- `"Last, First"` format: `"Chen, Sarah"` or `"Chen, Sarah Marie"` → `"Sarah"`.
+- Otherwise the first whitespace-delimited token: `"Sarah Chen"` → `"Sarah"`, `"Mary-Jane Watson"` → `"Mary-Jane"`, `"Sarah"` → `"Sarah"`.
+
+Example: template `Hi <NAME> and {{name}}` with name `Maya` becomes `Hi Maya and Maya`. Template `Hey <first_name>!` with name `Maya Lin` becomes `Hey Maya!`.
+
+Saved templates in `localStorage` are left unchanged; first-name tokens are opt-in.
 
 ### SMS link & queue workflow
 
@@ -462,9 +473,9 @@ Guardrails for the next assistant or contributor:
 
 ## Tests
 
-`tests/checks.ts` is a single script of named assertions (lists, v1→v2 migration, Airtable-style CSV, SMS URIs, vCard, All Contacts directory). `npm test` currently reports `137 passed, 0 failed` and exits non-zero on failure.
+`tests/checks.ts` is a single script of named assertions (lists, v1→v2 migration, Airtable-style CSV, SMS URIs, vCard, All Contacts directory, first-name placeholders). `npm test` currently reports `172 passed, 0 failed` and exits non-zero on failure.
 
-Coverage includes: per-list progress, last-list delete, migration preference of v2 over v1, corrupt storage fallback, Airtable extra-column ignore and blank-phone skip, mobile-over-home phone headers, semicolon CSV, iOS vs Android `sms:` strings, Apple vCard mobile/iPhone preference, folded lines, quoted-printable, vCard 4 `tel:` URIs, v2 directory backfill, vCard/CSV re-import dedupe, All Contacts persistence after list removal, and adding directory people onto a list without duplicating members.
+Coverage includes: per-list progress, last-list delete, migration preference of v2 over v1, corrupt storage fallback, Airtable extra-column ignore and blank-phone skip, mobile-over-home phone headers, semicolon CSV, iOS vs Android `sms:` strings, Apple vCard mobile/iPhone preference, folded lines, quoted-printable, vCard 4 `tel:` URIs, v2 directory backfill, vCard/CSV re-import dedupe, All Contacts persistence after list removal, adding directory people onto a list without duplicating members, `extractFirstName` (`Last, First`, hyphenated names, empty input), first-name token rendering (`<first_name>`, `<first name>`, `<firstname>`, `{{...}}`, mixed with `<name>`, case-insensitivity), and placeholder detection that treats `<first_name>` as personalized.
 
 ---
 

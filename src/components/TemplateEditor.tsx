@@ -1,4 +1,8 @@
-import { personalize } from '../lib/template';
+import { useRef } from 'react';
+import {
+  personalize,
+  templateHasPlaceholder,
+} from '../lib/template';
 
 type Props = {
   template: string;
@@ -17,6 +21,54 @@ export function TemplateEditor({
 }: Props) {
   const token = placeholder.trim() || 'name';
   const preview = personalize(template, previewName, token);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const selectionRef = useRef({ start: 0, end: 0 });
+  const placedCursorRef = useRef(false);
+  const missingPlaceholder =
+    template.trim().length > 0 && !templateHasPlaceholder(template, token);
+
+  function rememberSelection() {
+    const el = textareaRef.current;
+    if (!el) return;
+    selectionRef.current = { start: el.selectionStart, end: el.selectionEnd };
+    placedCursorRef.current = true;
+  }
+
+  function insertToken(inserted: string) {
+    const current = template;
+    let start = current.length;
+    let end = current.length;
+    if (placedCursorRef.current) {
+      start = selectionRef.current.start;
+      end = selectionRef.current.end;
+    } else if (current && !/\s$/.test(current)) {
+      const next = `${current} ${inserted}`;
+      onTemplateChange(next);
+      const caret = next.length;
+      selectionRef.current = { start: caret, end: caret };
+      placedCursorRef.current = true;
+      requestAnimationFrame(() => {
+        const el = textareaRef.current;
+        el?.focus();
+        el?.setSelectionRange(caret, caret);
+      });
+      return;
+    }
+
+    const prefix =
+      start > 0 && !/\s/.test(current[start - 1] ?? '') ? ' ' : '';
+    const chunk = `${prefix}${inserted}`;
+    const next = current.slice(0, start) + chunk + current.slice(end);
+    onTemplateChange(next);
+    const caret = start + chunk.length;
+    selectionRef.current = { start: caret, end: caret };
+    placedCursorRef.current = true;
+    requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      el?.focus();
+      el?.setSelectionRange(caret, caret);
+    });
+  }
 
   return (
     <section className="page">
@@ -40,22 +92,60 @@ export function TemplateEditor({
           aria-describedby="placeholder-help"
         />
         <span id="placeholder-help" className="field-hint">
-          Use <code>{`<${token}>`}</code> or <code>{`{{${token}}}`}</code> in your
-          message. Matching is case-insensitive, so <code>{`<${token}>`}</code> and{' '}
-          <code>{`<${token.toUpperCase()}>`}</code> both work.
+          Use <code>{`<${token}>`}</code> or <code>{`{{${token}}}`}</code> for the
+          full name, or <code>{'<first_name>'}</code> / <code>{'{{first_name}}'}</code>{' '}
+          for just the first name. Matching is case-insensitive, so{' '}
+          <code>{`<${token}>`}</code> and <code>{`<${token.toUpperCase()}>`}</code> both
+          work.
         </span>
       </label>
 
-      <label className="field">
-        <span className="field-label">Message</span>
+      <div className="field">
+        <label className="field-label" htmlFor="template-message">
+          Message
+        </label>
+        <div className="token-chips" role="group" aria-label="Insert placeholder">
+          <button
+            type="button"
+            className="token-chip"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => insertToken('<first_name>')}
+          >
+            + {'<first_name>'}
+          </button>
+          <button
+            type="button"
+            className="token-chip"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => insertToken(`<${token}>`)}
+          >
+            + {`<${token}>`}
+          </button>
+        </div>
         <textarea
+          id="template-message"
+          ref={textareaRef}
           className="input textarea"
           value={template}
-          onChange={(event) => onTemplateChange(event.target.value)}
+          onChange={(event) => {
+            onTemplateChange(event.target.value);
+            rememberSelection();
+          }}
+          onSelect={rememberSelection}
+          onKeyUp={rememberSelection}
+          onClick={rememberSelection}
+          onFocus={rememberSelection}
+          onBlur={rememberSelection}
           rows={8}
           placeholder={`Hi <${token}>,\n\nI wanted to reach out personally.`}
         />
-      </label>
+        {missingPlaceholder ? (
+          <span className="field-hint field-warn">
+            Add <code>{`<${token}>`}</code> or <code>{'<first_name>'}</code> so each
+            person gets their name in the message.
+          </span>
+        ) : null}
+      </div>
 
       <div className="preview-card">
         <div className="preview-label">Live preview for {previewName}</div>

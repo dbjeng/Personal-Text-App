@@ -25,7 +25,12 @@ import {
   parseContactsCsv,
   parseCsvTable,
 } from '../src/lib/csv';
-import { personalize } from '../src/lib/template';
+import {
+  extractFirstName,
+  personalize,
+  templateHasPlaceholder,
+  templatePreviewName,
+} from '../src/lib/template';
 import { buildSmsHref } from '../src/lib/sms';
 
 let passed = 0;
@@ -255,6 +260,88 @@ function eq(name: string, actual: unknown, expected: unknown) {
   eq('placeholder', personalize('Hi <NAME> and {{name}}', 'Maya'), 'Hi Maya and Maya');
   eq('ios sms', buildSmsHref('+1 (415) 555-0142', 'Hi Maya', true), 'sms:+14155550142&body=Hi%20Maya');
   eq('android sms', buildSmsHref('312-555-0198', 'Hi Jordan', false), 'sms:3125550198?body=Hi%20Jordan');
+}
+
+// ---------- First-name placeholders ----------
+{
+  eq('extract empty', extractFirstName(''), '');
+  eq('extract whitespace', extractFirstName('   \t  '), '');
+  eq('extract first last', extractFirstName('Sarah Chen'), 'Sarah');
+  eq('extract hyphenated', extractFirstName('Mary-Jane Watson'), 'Mary-Jane');
+  eq('extract single token', extractFirstName('Sarah'), 'Sarah');
+  eq('extract trims', extractFirstName('  Sarah Chen  '), 'Sarah');
+  eq('extract last comma first', extractFirstName('Chen, Sarah'), 'Sarah');
+  eq('extract last comma first middle', extractFirstName('Chen, Sarah Marie'), 'Sarah');
+  eq('extract last comma first no space', extractFirstName('Chen,Sarah'), 'Sarah');
+  eq('extract trailing comma falls back', extractFirstName('Sarah Chen,'), 'Sarah');
+
+  eq('render <first_name>', personalize('Hey <first_name>!', 'Sarah Chen'), 'Hey Sarah!');
+  eq('render <first name>', personalize('Hey <first name>!', 'Sarah Chen'), 'Hey Sarah!');
+  eq('render <firstname>', personalize('Hey <firstname>!', 'Sarah Chen'), 'Hey Sarah!');
+  eq('render {{first_name}}', personalize('Hey {{first_name}}!', 'Sarah Chen'), 'Hey Sarah!');
+  eq('render {{first name}}', personalize('Hey {{first name}}!', 'Sarah Chen'), 'Hey Sarah!');
+  eq('render {{firstname}}', personalize('Hey {{firstname}}!', 'Sarah Chen'), 'Hey Sarah!');
+  eq(
+    'first-name tokens are case-insensitive',
+    personalize('Hey <FIRST_NAME> / {{First Name}} / <FirstName>', 'Sarah Chen'),
+    'Hey Sarah / Sarah / Sarah',
+  );
+  eq(
+    'mixed first name and full name',
+    personalize('Hey <first_name>! This is for <name>.', 'Maya Lin'),
+    'Hey Maya! This is for Maya Lin.',
+  );
+  eq(
+    'Last, First fills first name and keeps stored full name',
+    personalize('Hey <first_name> (<name>)', 'Chen, Sarah'),
+    'Hey Sarah (Chen, Sarah)',
+  );
+  eq(
+    'full-name placeholder still works with a full name',
+    personalize('Hi <name> and {{NAME}}', 'Maya Lin'),
+    'Hi Maya Lin and Maya Lin',
+  );
+  eq(
+    'custom placeholder word still fills the full name',
+    personalize('Hi <friend>, from <first_name>', 'Maya Lin', 'friend'),
+    'Hi Maya Lin, from Maya',
+  );
+  eq(
+    'custom placeholder does not steal first_name',
+    personalize('Hi <name> / <first_name>', 'Maya Lin', 'friend'),
+    'Hi <name> / Maya',
+  );
+  check('detects <name>', templateHasPlaceholder('Hi <name>'));
+  check('detects {{name}}', templateHasPlaceholder('Hi {{name}}'));
+  check('detects <first_name> as personalized', templateHasPlaceholder('Hey <first_name>!'));
+  check('detects <first name> as personalized', templateHasPlaceholder('Hey <first name>!'));
+  check('detects {{firstname}} as personalized', templateHasPlaceholder('Hey {{firstname}}!'));
+  check('first-name detection is case-insensitive', templateHasPlaceholder('Hey <FIRST_NAME>!'));
+  check('plain text is not personalized', !templateHasPlaceholder('Hello there'));
+  check(
+    'custom placeholder still detected',
+    templateHasPlaceholder('Hi <friend>', 'friend'),
+  );
+  check(
+    'first_name counts even with a custom placeholder word',
+    templateHasPlaceholder('Hey <first_name>', 'friend'),
+  );
+  eq(
+    'preview uses first contact when it has a full name',
+    templatePreviewName([{ name: 'Maya Lin' }, { name: 'Alex' }]),
+    'Maya Lin',
+  );
+  eq(
+    'preview uses sample full name when the list has only a first name',
+    templatePreviewName([{ name: 'Alex' }]),
+    'Maya Lin',
+  );
+  eq('preview uses sample full name for an empty list', templatePreviewName([]), 'Maya Lin');
+  eq(
+    'preview treats Last, First as a full name',
+    templatePreviewName([{ name: 'Chen, Sarah' }]),
+    'Chen, Sarah',
+  );
 }
 
 

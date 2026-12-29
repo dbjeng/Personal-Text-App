@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Contacts } from './components/Contacts';
 import { IconInstall, IconPeople, IconQueue, IconTemplate } from './components/Icons';
 import { InstallHelp } from './components/InstallHelp';
@@ -26,6 +26,7 @@ import {
   uniqueListName,
 } from './lib/lists';
 import { loadData, saveData } from './lib/storage';
+import { templatePreviewName } from './lib/template';
 import { activeList, newContact, type AppData, type Contact, type ThemePreference } from './lib/types';
 
 type Tab = 'queue' | 'people' | 'template' | 'install';
@@ -87,10 +88,7 @@ export default function App() {
   const list = activeList(data);
   const contacts = list.contacts;
 
-  const previewName = useMemo(() => {
-    const pending = contacts.find((contact) => !contact.messaged && contact.name.trim());
-    return pending?.name ?? contacts[0]?.name ?? 'Alex';
-  }, [contacts]);
+  const previewName = templatePreviewName(contacts);
 
   function update(partial: Partial<AppData>) {
     setData((current) => ({ ...current, ...partial }));
