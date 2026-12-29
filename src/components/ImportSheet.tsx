@@ -257,6 +257,19 @@ export function ImportSheet({
           </select>
         </label>
 
+        <label className="field">
+          <span className="field-label">Nickname column (optional)</span>
+          <select
+            className="input select"
+            value={toValue(mapping.nicknameColumn)}
+            onChange={(event) =>
+              setMapping({ ...mapping, nicknameColumn: fromValue(event.target.value) })
+            }
+          >
+            {columnOptions(true, 'None')}
+          </select>
+        </label>
+
         <div className="preview-card">
           <div className="preview-label">Preview</div>
           {preview.length === 0 ? (
@@ -265,7 +278,10 @@ export function ImportSheet({
             <ul className="import-preview">
               {preview.map((contact, index) => (
                 <li key={index} className="import-preview-row">
-                  <span className="person-name">{contact.name || 'No name'}</span>
+                  <span className="person-name">
+                    {contact.name || 'No name'}
+                    {contact.nickname ? ` · "${contact.nickname}"` : ''}
+                  </span>
                   <span className="person-meta">{formatPhoneDisplay(contact.phone)}</span>
                   {mapping.notesColumn !== null && contact.notes ? (
                     <span className="person-notes">{contact.notes}</span>
@@ -310,7 +326,7 @@ export function ImportSheet({
 
 type VcardProps = {
   fileName: string;
-  contacts: { name: string; phone: string; notes: string }[];
+  contacts: { name: string; phone: string; notes: string; nickname?: string }[];
   total: number;
   skippedNoPhone: number;
   defaultListName: string;
@@ -414,7 +430,10 @@ export function VcardImportSheet({
             <ul className="import-preview">
               {preview.map((contact, index) => (
                 <li key={index} className="import-preview-row">
-                  <span className="person-name">{contact.name || 'No name'}</span>
+                  <span className="person-name">
+                    {contact.name || 'No name'}
+                    {contact.nickname ? ` · "${contact.nickname}"` : ''}
+                  </span>
                   <span className="person-meta">{formatPhoneDisplay(contact.phone)}</span>
                   {contact.notes ? <span className="person-notes">{contact.notes}</span> : null}
                 </li>

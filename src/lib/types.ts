@@ -11,6 +11,11 @@ export interface Contact {
   messaged: boolean;
   messagedAt: number | null;
   /**
+   * Optional greeting name. Missing on older payloads. Empty / unset means
+   * templates that use `<nickname>` fall back to the contact's first name.
+   */
+  nickname?: string;
+  /**
    * Optional per-list message override. When unset, the Text tab uses the
    * live rendered shared template for this person.
    */
@@ -80,8 +85,24 @@ export function newId(): string {
   return `id-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
+/** Trim a nickname and drop it when blank so older payloads stay compact. */
+export function normalizedNickname(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  return trimmed ? trimmed : undefined;
+}
+
+/** Copy a contact while setting or clearing the optional nickname. */
+export function withNickname<T extends Contact>(contact: T, nickname: unknown): T {
+  const next = { ...contact };
+  const trimmed = normalizedNickname(nickname);
+  if (trimmed) next.nickname = trimmed;
+  else delete next.nickname;
+  return next;
+}
+
 export function newContact(partial?: Partial<Contact>): Contact {
-  return {
+  const contact: Contact = {
     id: newId(),
     name: '',
     phone: '',
@@ -90,6 +111,7 @@ export function newContact(partial?: Partial<Contact>): Contact {
     messagedAt: null,
     ...partial,
   };
+  return withNickname(contact, partial?.nickname ?? contact.nickname);
 }
 
 export function newList(name: string, contacts: Contact[] = []): PresetList {

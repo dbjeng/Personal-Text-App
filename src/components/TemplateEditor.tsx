@@ -1,5 +1,6 @@
 import { useRef } from 'react';
 import {
+  extractFirstName,
   personalize,
   templateHasPlaceholder,
 } from '../lib/template';
@@ -8,6 +9,7 @@ type Props = {
   template: string;
   placeholder: string;
   previewName: string;
+  previewNickname?: string;
   onTemplateChange: (value: string) => void;
   onPlaceholderChange: (value: string) => void;
 };
@@ -16,11 +18,12 @@ export function TemplateEditor({
   template,
   placeholder,
   previewName,
+  previewNickname = '',
   onTemplateChange,
   onPlaceholderChange,
 }: Props) {
   const token = placeholder.trim() || 'name';
-  const preview = personalize(template, previewName, token);
+  const preview = personalize(template, previewName, token, previewNickname);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const selectionRef = useRef({ start: 0, end: 0 });
   const placedCursorRef = useRef(false);
@@ -93,10 +96,12 @@ export function TemplateEditor({
         />
         <span id="placeholder-help" className="field-hint">
           Use <code>{`<${token}>`}</code> or <code>{`{{${token}}}`}</code> for the
-          full name, or <code>{'<first_name>'}</code> / <code>{'{{first_name}}'}</code>{' '}
-          for just the first name. Matching is case-insensitive, so{' '}
-          <code>{`<${token}>`}</code> and <code>{`<${token.toUpperCase()}>`}</code> both
-          work.
+          full name, <code>{'<first_name>'}</code> / <code>{'{{first_name}}'}</code>{' '}
+          for just the first name, or <code>{'<nickname>'}</code> /{' '}
+          <code>{'{{nickname}}'}</code> for a nickname. If someone has no nickname,{' '}
+          <code>{'<nickname>'}</code> falls back to their first name. Matching is
+          case-insensitive, so <code>{`<${token}>`}</code> and{' '}
+          <code>{`<${token.toUpperCase()}>`}</code> both work.
         </span>
       </label>
 
@@ -112,6 +117,14 @@ export function TemplateEditor({
             onClick={() => insertToken('<first_name>')}
           >
             + {'<first_name>'}
+          </button>
+          <button
+            type="button"
+            className="token-chip"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => insertToken('<nickname>')}
+          >
+            + {'<nickname>'}
           </button>
           <button
             type="button"
@@ -141,15 +154,23 @@ export function TemplateEditor({
         />
         {missingPlaceholder ? (
           <span className="field-hint field-warn">
-            Add <code>{`<${token}>`}</code> or <code>{'<first_name>'}</code> so each
-            person gets their name in the message.
+            Add <code>{`<${token}>`}</code>, <code>{'<first_name>'}</code>, or{' '}
+            <code>{'<nickname>'}</code> so each person gets their name in the message.
           </span>
         ) : null}
       </div>
 
       <div className="preview-card">
-        <div className="preview-label">Live preview for {previewName}</div>
+        <div className="preview-label">
+          Live preview for {previewName}
+          {previewNickname.trim() ? ` · "${previewNickname.trim()}"` : ''}
+        </div>
         <pre className="preview-body">{preview || 'Your message will show up here.'}</pre>
+        <p className="field-hint nickname-fallback-note">
+          {previewNickname.trim()
+            ? `<nickname> uses "${previewNickname.trim()}" for this person.`
+            : `<nickname> falls back to the first name when a nickname is empty — here that is ${extractFirstName(previewName) || 'their first name'}.`}
+        </p>
       </div>
     </section>
   );

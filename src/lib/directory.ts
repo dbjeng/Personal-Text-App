@@ -1,6 +1,18 @@
 import { normalizePhone } from './sms';
 import { pruneExcludedIds } from './lists';
-import { newContact, type AppData, type Contact, type PresetList } from './types';
+import {
+  newContact,
+  normalizedNickname,
+  withNickname,
+  type AppData,
+  type Contact,
+  type PresetList,
+} from './types';
+
+type DirectoryFields = Pick<Contact, 'name' | 'phone' | 'notes'> & {
+  id?: string;
+  nickname?: string;
+};
 
 export interface DirectoryUpsertStats {
   added: number;
@@ -31,12 +43,13 @@ export function phoneKey(phone: string): string {
   return digits;
 }
 
-function directoryContact(partial: Pick<Contact, 'name' | 'phone' | 'notes'> & { id?: string }): Contact {
+function directoryContact(partial: DirectoryFields): Contact {
   return newContact({
     id: partial.id,
     name: partial.name,
     phone: partial.phone,
     notes: partial.notes,
+    nickname: partial.nickname,
     messaged: false,
     messagedAt: null,
   });
@@ -50,32 +63,40 @@ function findByPhone(directory: Contact[], phone: string): number {
 
 function applyIncoming(
   existing: Contact,
-  incoming: Pick<Contact, 'name' | 'phone' | 'notes'>,
+  incoming: Pick<Contact, 'name' | 'phone' | 'notes'> & { nickname?: string },
 ): { contact: Contact; changed: boolean } {
   const name = incoming.name.trim();
   const phone = incoming.phone.trim();
   const notes = incoming.notes.trim();
-  const next: Contact = {
-    ...existing,
-    name: name || existing.name,
-    phone: phone || existing.phone,
-    notes: notes || existing.notes,
-    messaged: false,
-    messagedAt: null,
-  };
+  const nickname = normalizedNickname(incoming.nickname);
+  const next = withNickname(
+    {
+      ...existing,
+      name: name || existing.name,
+      phone: phone || existing.phone,
+      notes: notes || existing.notes,
+      messaged: false,
+      messagedAt: null,
+    },
+    nickname || existing.nickname,
+  );
   const changed =
-    next.name !== existing.name || next.phone !== existing.phone || next.notes !== existing.notes;
+    next.name !== existing.name ||
+    next.phone !== existing.phone ||
+    next.notes !== existing.notes ||
+    (next.nickname ?? '') !== (existing.nickname ?? '');
   return { contact: next, changed };
 }
 
 /**
  * Insert or update directory entries by normalized phone. Existing people are
- * never duplicated. Name, phone, and notes update only when the incoming value
- * is non-empty.
+ * never duplicated. Name, phone, notes, and nickname update only when the
+ * incoming value is non-empty, so a re-import without a nickname keeps the
+ * saved one.
  */
 export function upsertDirectory(
   directory: Contact[],
-  incoming: Array<Pick<Contact, 'name' | 'phone' | 'notes'> & { id?: string }>,
+  incoming: DirectoryFields[],
 ): { directory: Contact[]; stats: DirectoryUpsertStats } {
   const next = directory.map((contact) => ({ ...contact }));
   const stats: DirectoryUpsertStats = { added: 0, updated: 0, alreadySaved: 0 };
@@ -84,16 +105,17 @@ export function upsertDirectory(
     const name = person.name.trim();
     const phone = person.phone.trim();
     const notes = person.notes.trim();
+    const nickname = normalizedNickname(person.nickname);
     if (!name && !phone) continue;
 
     const index = findByPhone(next, phone);
     if (index === -1) {
-      next.push(directoryContact({ id: person.id, name, phone, notes }));
+      next.push(directoryContact({ id: person.id, name, phone, notes, nickname }));
       stats.added += 1;
       continue;
     }
 
-    const { contact, changed } = applyIncoming(next[index], { name, phone, notes });
+    const { contact, changed } = applyIncoming(next[index], { name, phone, notes, nickname });
     next[index] = contact;
     if (changed) stats.updated += 1;
     else stats.alreadySaved += 1;
@@ -121,7 +143,7 @@ export function backfillDirectory(lists: PresetList[], existing: Contact[] = [])
 
 export function upsertAppDirectory(
   data: AppData,
-  incoming: Array<Pick<Contact, 'name' | 'phone' | 'notes'> & { id?: string }>,
+  incoming: DirectoryFields[],
 ): DirectoryImportResult {
   const { directory, stats } = upsertDirectory(data.directory, incoming);
   return { data: { ...data, directory }, stats };
@@ -187,6 +209,7 @@ export function addDirectoryContactsToList(
       name: person.name,
       phone: person.phone,
       notes: person.notes,
+      nickname: person.nickname,
     });
     additions.push(copy);
     pending.contacts.push(copy);
@@ -228,7 +251,7 @@ export function contactsNotAlreadyOnList(
 export function updateDirectoryContact(
   data: AppData,
   id: string,
-  patch: Pick<Contact, 'name' | 'phone' | 'notes'>,
+  patch: Pick<Contact, 'name' | 'phone' | 'notes'> & { nickname?: string },
 ): AppData {
   const current = data.directory.find((contact) => contact.id === id);
   if (!current) return data;
@@ -236,11 +259,12 @@ export function updateDirectoryContact(
   const name = patch.name.trim();
   const phone = patch.phone.trim();
   const notes = patch.notes.trim();
+  const nickname = patch.nickname !== undefined ? patch.nickname : (current.nickname ?? '');
   if (!name) return data;
 
   const oldKey = phoneKey(current.phone);
   const nextDirectory = data.directory.map((contact) =>
-    contact.id === id ? { ...contact, name, phone, notes } : contact,
+    contact.id === id ? withNickname({ ...contact, name, phone, notes }, nickname) : contact,
   );
 
   // If the edited phone now matches someone else, merge into that existing entry.
@@ -251,10 +275,12 @@ export function updateDirectoryContact(
       (contact) => contact.id !== id && phoneKey(contact.phone) === newKey,
     );
     if (duplicate) {
-      const { contact } = applyIncoming(duplicate, { name, phone, notes });
+      const { contact } = applyIncoming(duplicate, { name, phone, notes, nickname });
       directory = directory
         .filter((item) => item.id !== id)
-        .map((item) => (item.id === duplicate.id ? contact : item));
+        .map((item) =>
+          item.id === duplicate.id ? withNickname(contact, nickname || contact.nickname) : item,
+        );
     }
   }
 
@@ -264,12 +290,33 @@ export function updateDirectoryContact(
       contacts: list.contacts.map((contact) => {
         const key = phoneKey(contact.phone);
         const matches = oldKey ? key === oldKey : contact.id === id;
-        return matches ? { ...contact, name, phone, notes } : contact;
+        return matches ? withNickname({ ...contact, name, phone, notes }, nickname) : contact;
       }),
     }),
   );
 
   return { ...data, directory, lists };
+}
+
+/**
+ * Write a nickname onto the matching All Contacts row after a list-contact
+ * edit. Unlike import upsert, an empty nickname here clears the saved value.
+ */
+export function setDirectoryNickname(
+  data: AppData,
+  person: Pick<Contact, 'name' | 'phone'> & { nickname?: string },
+): AppData {
+  const key = phoneKey(person.phone);
+  const nameKey = person.name.trim().toLowerCase();
+  return {
+    ...data,
+    directory: data.directory.map((contact) => {
+      const matches = key
+        ? phoneKey(contact.phone) === key
+        : !phoneKey(contact.phone) && contact.name.trim().toLowerCase() === nameKey;
+      return matches ? withNickname(contact, person.nickname) : contact;
+    }),
+  };
 }
 
 export function removeDirectoryContact(data: AppData, id: string): AppData {

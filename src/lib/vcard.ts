@@ -2,6 +2,7 @@ export interface VCardContact {
   name: string;
   phone: string;
   notes: string;
+  nickname: string;
 }
 
 export interface VCardParseResult {
@@ -187,7 +188,25 @@ function nameFromN(value: string): string {
   return [prefix, given, additional, family, suffix].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
 }
 
-function buildContact(props: Property[]): { name: string; phone: string; notes: string } {
+/** First non-empty comma-separated nickname, after unescaping. */
+export function nicknameFromVCardValue(value: string): string {
+  for (const part of splitUnescaped(value, ',')) {
+    const nick = unescapeValue(part).trim();
+    if (nick) return nick;
+  }
+  return '';
+}
+
+function nicknameFromProps(props: Property[]): string {
+  for (const prop of props) {
+    if (prop.name !== 'NICKNAME') continue;
+    const nick = nicknameFromVCardValue(prop.value);
+    if (nick) return nick;
+  }
+  return '';
+}
+
+function buildContact(props: Property[]): { name: string; phone: string; notes: string; nickname: string } {
   const labels = new Map<string, string>();
   for (const prop of props) {
     if (prop.name === 'X-ABLABEL' && prop.group) {
@@ -225,8 +244,9 @@ function buildContact(props: Property[]): { name: string; phone: string; notes: 
 
   const note = props.find((p) => p.name === 'NOTE');
   const notes = note ? unescapeValue(note.value).trim() : '';
+  const nickname = nicknameFromProps(props);
 
-  return { name, phone, notes };
+  return { name, phone, notes, nickname };
 }
 
 /**

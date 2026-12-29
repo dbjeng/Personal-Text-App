@@ -219,6 +219,10 @@ code {
   outline: none;
 }
 
+.nickname-input {
+  font-size: 16px;
+}
+
 .input:focus {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-soft);
@@ -527,6 +531,15 @@ code {
 
 .person-notes {
   font-style: italic;
+}
+
+.person-nickname,
+.nickname-fallback-note {
+  color: var(--ink-soft);
+}
+
+.nickname-fallback-note {
+  margin: 10px 0 0;
 }
 
 .person-actions {

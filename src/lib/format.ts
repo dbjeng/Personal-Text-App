@@ -1,3 +1,10 @@
+/** Display name with an optional nickname, e.g. `Sarah Chen · "Sare"`. */
+export function formatContactLabel(name: string, nickname?: string): string {
+  const base = name.trim() || 'Untitled';
+  const nick = nickname?.trim();
+  return nick ? `${base} · "${nick}"` : base;
+}
+
 export function initials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
   if (parts.length === 0) return '?';

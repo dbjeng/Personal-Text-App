@@ -8,9 +8,9 @@ import {
   type CsvTable,
   type ImportResult,
 } from '../lib/csv';
-import { avatarColor, initials } from '../lib/format';
+import { avatarColor, formatContactLabel, initials } from '../lib/format';
 import { formatPhoneDisplay, phoneDigitCount } from '../lib/sms';
-import { newContact, type Contact, type PresetList } from '../lib/types';
+import { newContact, withNickname, type Contact, type PresetList } from '../lib/types';
 import { IconClose, IconPlus } from './Icons';
 import { ImportSheet, VcardImportSheet, type ImportDestination } from './ImportSheet';
 import { looksLikeVCard, parseVCards, type VCardParseResult } from '../lib/vcard';
@@ -26,9 +26,13 @@ type Props = {
   currentListName: string;
   listSwitcher: ReactNode;
   onChange: (contacts: Contact[]) => void;
+  onSaveEdited: (contacts: Contact[], saved: Contact) => void;
   onImport: (contacts: Contact[], destination: ImportDestination) => string;
-  onDirectoryAdd: (person: Pick<Contact, 'name' | 'phone' | 'notes'>) => void;
-  onDirectoryEdit: (id: string, person: Pick<Contact, 'name' | 'phone' | 'notes'>) => void;
+  onDirectoryAdd: (person: Pick<Contact, 'name' | 'phone' | 'notes' | 'nickname'>) => void;
+  onDirectoryEdit: (
+    id: string,
+    person: Pick<Contact, 'name' | 'phone' | 'notes' | 'nickname'>,
+  ) => void;
   onDirectoryDelete: (id: string) => void;
   onAddDirectoryToList: (contactIds: string[], target: AddTarget) => string;
 };
@@ -38,9 +42,10 @@ type Draft = {
   name: string;
   phone: string;
   notes: string;
+  nickname: string;
 };
 
-const emptyDraft = (): Draft => ({ id: null, name: '', phone: '', notes: '' });
+const emptyDraft = (): Draft => ({ id: null, name: '', phone: '', notes: '', nickname: '' });
 
 export function Contacts({
   contacts,
@@ -50,6 +55,7 @@ export function Contacts({
   currentListName,
   listSwitcher,
   onChange,
+  onSaveEdited,
   onImport,
   onDirectoryAdd,
   onDirectoryEdit,
@@ -75,7 +81,7 @@ export function Contacts({
   const fileRef = useRef<HTMLInputElement>(null);
 
   const filtered = contacts.filter((contact) => {
-    const haystack = `${contact.name} ${contact.phone} ${contact.notes}`.toLowerCase();
+    const haystack = `${contact.name} ${contact.nickname ?? ''} ${contact.phone} ${contact.notes}`.toLowerCase();
     return haystack.includes(query.trim().toLowerCase());
   });
 
@@ -91,6 +97,7 @@ export function Contacts({
       name: contact.name,
       phone: contact.phone,
       notes: contact.notes,
+      nickname: contact.nickname ?? '',
     });
   }
 
@@ -99,16 +106,19 @@ export function Contacts({
     const name = draft.name.trim();
     const phone = draft.phone.trim();
     const notes = draft.notes.trim();
+    const nickname = draft.nickname.trim();
     if (!name) return;
 
     if (draft.id) {
-      onChange(
-        contacts.map((contact) =>
-          contact.id === draft.id ? { ...contact, name, phone, notes } : contact,
-        ),
+      const next = contacts.map((contact) =>
+        contact.id === draft.id
+          ? withNickname({ ...contact, name, phone, notes }, nickname)
+          : contact,
       );
+      const saved = next.find((contact) => contact.id === draft.id);
+      if (saved) onSaveEdited(next, saved);
     } else {
-      onChange([...contacts, newContact({ name, phone, notes })]);
+      onChange([...contacts, newContact({ name, phone, notes, nickname })]);
     }
     setDraft(null);
   }
@@ -173,7 +183,12 @@ export function Contacts({
 
   function confirmImport(result: ImportResult, destination: ImportDestination) {
     const imported = result.contacts.map((row) =>
-      newContact({ name: row.name, phone: row.phone, notes: row.notes }),
+      newContact({
+        name: row.name,
+        phone: row.phone,
+        notes: row.notes,
+        nickname: row.nickname,
+      }),
     );
     const message = onImport(imported, destination);
     const skipped = result.skippedNoPhone;
@@ -301,7 +316,7 @@ export function Contacts({
             type="search"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="Search name or number"
+            placeholder="Search name, nickname, or number"
           />
         </label>
       ) : null}
@@ -330,7 +345,7 @@ export function Contacts({
               </span>
               <div className="person-copy">
                 <div className="person-name">
-                  {contact.name || 'Untitled'}
+                  {formatContactLabel(contact.name, contact.nickname)}
                   {contact.messaged ? <span className="pill pill-sent">Sent</span> : null}
                 </div>
                 <div className="person-meta">
@@ -399,7 +414,12 @@ export function Contacts({
           onCancel={() => setPendingVcard(null)}
           onImport={(destination) => {
             const imported = pendingVcard.result.contacts.map((row) =>
-              newContact({ name: row.name, phone: row.phone, notes: row.notes }),
+              newContact({
+                name: row.name,
+                phone: row.phone,
+                notes: row.notes,
+                nickname: row.nickname,
+              }),
             );
             const message = onImport(imported, destination);
             const skipped = pendingVcard.result.skippedNoPhone;
@@ -448,6 +468,16 @@ export function Contacts({
                 onChange={(event) => setDraft({ ...draft, name: event.target.value })}
                 autoComplete="name"
                 autoFocus
+              />
+            </label>
+            <label className="field">
+              <span className="field-label">Nickname (optional)</span>
+              <input
+                className="input nickname-input"
+                value={draft.nickname}
+                onChange={(event) => setDraft({ ...draft, nickname: event.target.value })}
+                autoComplete="nickname"
+                placeholder="What they go by"
               />
             </label>
             <label className="field">

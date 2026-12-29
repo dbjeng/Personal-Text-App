@@ -30,11 +30,14 @@ import {
   backfillDirectory,
   contactsNotAlreadyOnList,
   phoneKey,
+  setDirectoryNickname,
+  updateDirectoryContact,
   upsertAppDirectory,
   upsertDirectory,
 } from '../src/lib/directory';
 import {
   applyMapping,
+  contactsToCsv,
   detectMapping,
   listNameFromFilename,
   parseContactsCsv,
@@ -44,11 +47,13 @@ import {
   extractFirstName,
   personalize,
   templateHasPlaceholder,
+  templatePreviewContact,
   templatePreviewName,
 } from '../src/lib/template';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { Queue } from '../src/components/Queue';
+import { TemplateEditor } from '../src/components/TemplateEditor';
 import { InstallHelp } from '../src/components/InstallHelp';
 import {
   buildShortcutBatchPayload,
@@ -1577,6 +1582,265 @@ function eq(name: string, actual: unknown, expected: unknown) {
   const smsReload = loadData();
   eq('reload after switching to sms keeps queued ids stored', smsReload.lists[0].queuedIds, ['maya']);
   eq('sms reload still treats the queued person as pending', pendingCount(smsReload.lists[0]), 2);
+}
+
+// ---------- Nicknames ----------
+{
+  const { parseVCards, nicknameFromVCardValue } = await import('../src/lib/vcard');
+
+  eq('vcard nickname helper takes first value', nicknameFromVCardValue('Sare, Sarah'), 'Sare');
+  eq('vcard nickname helper skips empty leading values', nicknameFromVCardValue(' , Danny'), 'Danny');
+  eq('vcard nickname helper unescapes commas', nicknameFromVCardValue('Ann\\, Marie'), 'Ann, Marie');
+
+  const nickCards = parseVCards([
+    'BEGIN:VCARD',
+    'VERSION:3.0',
+    'FN:Sarah Chen',
+    'NICKNAME:Sare',
+    'TEL;type=CELL:4155550142',
+    'END:VCARD',
+    'BEGIN:VCARD',
+    'VERSION:3.0',
+    'FN:Daniel Jeng',
+    'item1.NICKNAME:Danny',
+    'TEL;type=CELL:4155550199',
+    'END:VCARD',
+    'BEGIN:VCARD',
+    'VERSION:3.0',
+    'FN:Folded Nick',
+    'NICKNAME:Long',
+    '  Nick',
+    'TEL;type=CELL:4155550101',
+    'END:VCARD',
+    'BEGIN:VCARD',
+    'VERSION:2.1',
+    'FN:Jose Garcia',
+    'NICKNAME;CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:Jos=C3=A9',
+    'TEL;CELL:2125550199',
+    'END:VCARD',
+    'BEGIN:VCARD',
+    'VERSION:3.0',
+    'FN:Ann Marie Cole',
+    'NICKNAME:Ann\\, Marie',
+    'TEL;type=CELL:6505550100',
+    'END:VCARD',
+    'BEGIN:VCARD',
+    'VERSION:3.0',
+    'FN:Multi Nick',
+    'NICKNAME: , Ace, Acey',
+    'TEL;type=CELL:6505550102',
+    'END:VCARD',
+  ].join('\n'));
+  eq('vcard NICKNAME parsed', nickCards.contacts[0]?.nickname, 'Sare');
+  eq('apple itemN.NICKNAME parsed', nickCards.contacts[1]?.nickname, 'Danny');
+  eq('folded NICKNAME parsed', nickCards.contacts[2]?.nickname, 'Long Nick');
+  eq('quoted-printable NICKNAME decoded', nickCards.contacts[3]?.nickname, 'José');
+  eq('escaped comma in NICKNAME', nickCards.contacts[4]?.nickname, 'Ann, Marie');
+  eq('comma-separated NICKNAME uses first non-empty', nickCards.contacts[5]?.nickname, 'Ace');
+
+  const nickCsv = parseCsvTable(
+    'Full Name,Preferred Name,Mobile,Notes\nSarah Chen,Sare,4155550142,VIP\nDaniel Jeng,,4155550199,',
+  );
+  const nickMap = detectMapping(nickCsv);
+  eq('csv detects preferred name as nickname', nickCsv.headers[nickMap.nicknameColumn ?? -1], 'Preferred Name');
+  eq('csv keeps full name when preferred name is nickname', nickCsv.headers[nickMap.nameColumn ?? -1], 'Full Name');
+  const nickImported = applyMapping(nickCsv, nickMap);
+  eq('csv imports nickname', nickImported.contacts[0]?.nickname, 'Sare');
+  eq('csv leaves blank nickname empty', nickImported.contacts[1]?.nickname, '');
+
+  const nickHeaders = [
+    ['Nickname', 'nickname'],
+    ['Nick', 'nick'],
+    ['Goes By', 'goes by'],
+    ['Short Name', 'short name'],
+    ['Alias', 'alias'],
+    ['Preferred', 'preferred'],
+  ] as const;
+  for (const [header] of nickHeaders) {
+    const table = parseCsvTable(`Name,${header},Phone\nSarah Chen,Sare,4155550142`);
+    const mapping = detectMapping(table);
+    eq(`csv auto-detects ${header} nickname column`, table.headers[mapping.nicknameColumn ?? -1], header);
+    eq(`csv ${header} nickname value`, applyMapping(table, mapping).contacts[0]?.nickname, 'Sare');
+  }
+
+  const preferredOnly = parseCsvTable('Preferred Name,Phone\nSarah Chen,4155550142');
+  const preferredMap = detectMapping(preferredOnly);
+  eq('preferred name stays the name column when it is the only name', preferredOnly.headers[preferredMap.nameColumn ?? -1], 'Preferred Name');
+  eq('preferred-only csv does not also treat that column as nickname', preferredMap.nicknameColumn, null);
+
+  eq(
+    'csv export includes nickname header',
+    contactsToCsv([{ name: 'Sarah Chen', phone: '4155550142', notes: 'VIP', nickname: 'Sare' }]),
+    'name,phone,notes,nickname\nSarah Chen,4155550142,VIP,Sare',
+  );
+  eq(
+    'csv export leaves nickname blank when unset',
+    contactsToCsv([{ name: 'Sarah Chen', phone: '4155550142', notes: '' }]),
+    'name,phone,notes,nickname\nSarah Chen,4155550142,,',
+  );
+
+  const firstNick = upsertDirectory([], [
+    { name: 'Sarah Chen', phone: '4155550142', notes: '', nickname: 'Sare' },
+  ]);
+  eq('directory stores imported nickname', firstNick.directory[0]?.nickname, 'Sare');
+  const preserved = upsertDirectory(firstNick.directory, [
+    { name: 'Sarah Chen', phone: '4155550142', notes: 'Updated', nickname: '' },
+  ]);
+  eq('reimport without nickname preserves existing nickname', preserved.directory[0]?.nickname, 'Sare');
+  eq('reimport still updates notes', preserved.directory[0]?.notes, 'Updated');
+  const replaced = upsertDirectory(preserved.directory, [
+    { name: 'Sarah Chen', phone: '4155550142', notes: '', nickname: 'Sarah' },
+  ]);
+  eq('reimport with nickname updates it', replaced.directory[0]?.nickname, 'Sarah');
+
+  let nickData: AppData = emptyData();
+  const sarah = newContact({
+    id: 'sarah',
+    name: 'Sarah Chen',
+    phone: '4155550142',
+    nickname: 'Sare',
+  });
+  nickData = setListContacts(nickData, nickData.activeListId, [sarah]);
+  nickData = upsertAppDirectory(nickData, [sarah]).data;
+  nickData = updateDirectoryContact(nickData, nickData.directory[0].id, {
+    name: 'Sarah Chen',
+    phone: '4155550142',
+    notes: '',
+    nickname: '',
+  });
+  check('directory edit can clear a nickname', nickData.directory[0]?.nickname === undefined);
+  check('clearing a directory nickname also clears the list contact', nickData.lists[0].contacts[0]?.nickname === undefined);
+
+  nickData = updateDirectoryContact(nickData, nickData.directory[0].id, {
+    name: 'Sarah Chen',
+    phone: '4155550142',
+    notes: '',
+    nickname: 'Sare',
+  });
+  nickData = setDirectoryNickname(nickData, { name: 'Sarah Chen', phone: '4155550142', nickname: '' });
+  check('list-contact nickname clear syncs to All Contacts', nickData.directory[0]?.nickname === undefined);
+
+  let copyData = emptyData();
+  copyData = {
+    ...copyData,
+    directory: [newContact({ id: 'dir-sarah', name: 'Sarah Chen', phone: '4155550142', nickname: 'Sare' })],
+  };
+  const copiedOntoList = addDirectoryContactsToList(copyData, copyData.activeListId, ['dir-sarah']);
+  eq('adding from All Contacts copies nickname onto the list', copiedOntoList.data.lists[0].contacts[0]?.nickname, 'Sare');
+
+  eq('render <nickname> with nickname', personalize('Hey <nickname>!', 'Sarah Chen', 'name', 'Sare'), 'Hey Sare!');
+  eq('render {{nickname}} with nickname', personalize('Hey {{nickname}}!', 'Sarah Chen', 'name', 'Danny'), 'Hey Danny!');
+  eq(
+    'nickname tokens are case-insensitive',
+    personalize('Hey <NICKNAME> / {{Nickname}}', 'Sarah Chen', 'name', 'Sare'),
+    'Hey Sare / Sare',
+  );
+  eq(
+    'empty nickname falls back to first name',
+    personalize('Hey <nickname>!', 'Sarah Chen'),
+    'Hey Sarah!',
+  );
+  eq(
+    'whitespace nickname falls back to first name',
+    personalize('Hey <nickname>!', 'Sarah Chen', 'name', '   '),
+    'Hey Sarah!',
+  );
+  eq(
+    'nickname fallback uses Last, First extraction',
+    personalize('Hey <nickname>!', 'Chen, Sarah'),
+    'Hey Sarah!',
+  );
+  eq(
+    'nickname and first_name can both appear',
+    personalize('Hey <nickname> (<first_name>)', 'Sarah Chen', 'name', 'Sare'),
+    'Hey Sare (Sarah)',
+  );
+  check('detects <nickname> as personalized', templateHasPlaceholder('Hey <nickname>!'));
+  check('detects {{nickname}} as personalized', templateHasPlaceholder('Hey {{nickname}}!'));
+  check('nickname detection is case-insensitive', templateHasPlaceholder('Hey <NICKNAME>!'));
+  eq(
+    'preview contact keeps a stored nickname',
+    templatePreviewContact([{ name: 'Sarah Chen', nickname: 'Sare' }]),
+    { name: 'Sarah Chen', nickname: 'Sare' },
+  );
+
+  const olderWithoutNickname = parseV2(JSON.stringify({
+    version: 2,
+    template: 'Hi <name>',
+    placeholder: 'name',
+    theme: 'dark',
+    seenSmsTip: false,
+    activeListId: 'list-a',
+    lists: [
+      {
+        id: 'list-a',
+        name: 'My list',
+        createdAt: 1,
+        contacts: [
+          { id: 'a1', name: 'Sarah Chen', phone: '4155550142', notes: '', messaged: false, messagedAt: null },
+        ],
+      },
+    ],
+    directory: [
+      { id: 'd1', name: 'Sarah Chen', phone: '4155550142', notes: '', messaged: false, messagedAt: null },
+    ],
+  }))!;
+  check('older v2 contacts without nickname still load', olderWithoutNickname.lists[0].contacts[0].nickname === undefined);
+  check('older directory rows without nickname still load', olderWithoutNickname.directory[0].nickname === undefined);
+
+  const storedNick = parseV2(JSON.stringify({
+    ...olderWithoutNickname,
+    lists: [
+      {
+        ...olderWithoutNickname.lists[0],
+        contacts: [{ ...olderWithoutNickname.lists[0].contacts[0], nickname: 'Sare' }],
+      },
+    ],
+    directory: [{ ...olderWithoutNickname.directory[0], nickname: 'Sare' }],
+  }))!;
+  eq('parseV2 keeps a stored list nickname', storedNick.lists[0].contacts[0].nickname, 'Sare');
+  eq('parseV2 keeps a stored directory nickname', storedNick.directory[0].nickname, 'Sare');
+
+  const memory = new Map<string, string>();
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: {
+      getItem(key: string) {
+        return memory.has(key) ? memory.get(key)! : null;
+      },
+      setItem(key: string, value: string) {
+        memory.set(key, String(value));
+      },
+      removeItem(key: string) {
+        memory.delete(key);
+      },
+    },
+  });
+  let persistedNick: AppData = emptyData();
+  persistedNick = setActiveContacts(persistedNick, [
+    newContact({ id: 'sarah', name: 'Sarah Chen', phone: '4155550142', nickname: 'Sare' }),
+  ]);
+  persistedNick = upsertAppDirectory(persistedNick, persistedNick.lists[0].contacts).data;
+  saveData(persistedNick);
+  const nickRaw = memory.get(STORAGE_KEY) ?? '';
+  check('localStorage payload includes nickname', nickRaw.includes('"nickname":"Sare"'));
+  const nickReloaded = loadData();
+  eq('reload keeps list nickname', nickReloaded.lists[0].contacts[0].nickname, 'Sare');
+  eq('reload keeps directory nickname', nickReloaded.directory[0].nickname, 'Sare');
+
+  const templateMarkup = renderToStaticMarkup(
+    createElement(TemplateEditor, {
+      template: 'Hey <nickname>!',
+      placeholder: 'name',
+      previewName: 'Maya Lin',
+      previewNickname: '',
+      onTemplateChange: () => {},
+      onPlaceholderChange: () => {},
+    }),
+  );
+  check('template tab offers + <nickname> chip', templateMarkup.includes('+ &lt;nickname&gt;') || templateMarkup.includes('+ <nickname>'));
+  check('template tab preview falls back to first name', templateMarkup.includes('Hey Maya!'));
+  check('template tab notes nickname fallback', templateMarkup.includes('falls back to the first name'));
 }
 
 console.log(`${passed} passed, ${failures.length} failed`);
